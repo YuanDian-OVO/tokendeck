@@ -1,0 +1,443 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { getProvider } = require('./providers.cjs');
+const {
+  UserError,
+  normalizeBaseUrl,
+  normalizeApiKey,
+  normalizeLabel,
+  normalizeModels,
+  normalizePort,
+  maskKey
+} = require('./security.cjs');
+
+class VaultError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'VaultError';
+  }
+}
+
+const DEFAULT_GATEWAY_PORT = 8787;
+
+function defaultState() {
+  return {
+    version: 1,
+    keys: [],
+    settings: {
+      gateway: {
+        enabled: true,
+        port: DEFAULT_GATEWAY_PORT,
+        token: null
+      }
+    }
+  };
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+class VaultStore {
+  constructor({ filePath, secretBox, now = () => new Date(), idFactory = () => crypto.randomUUID() }) {
+    this.filePath = filePath;
+    this.secretBox = secretBox;
+    this.now = now;
+    this.idFactory = idFactory;
+    this.state = null;
+  }
+
+  _isoNow() {
+    const value = this.now();
+    return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+  }
+
+  load() {
+    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+    if (!fs.existsSync(this.filePath)) {
+      this.state = defaultState();
+      this._ensureGatewayToken();
+      this._save();
+      return this;
+    }
+
+    let raw;
+    try {
+      raw = fs.readFileSync(this.filePath, 'utf8');
+    } catch (error) {
+      throw new VaultError(`无法读取保险库文件：${error.message}`);
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new VaultError(
+        '保险库文件不是有效的 JSON。为避免覆盖数据，TokenDeck 没有重置它；请先备份并检查 vault.json。'
+      );
+    }
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      parsed.version !== 1 ||
+      !Array.isArray(parsed.keys) ||
+      !parsed.settings ||
+      typeof parsed.settings !== 'object'
+    ) {
+      throw new VaultError(
+        '保险库文件格式不受支持。为避免覆盖数据，TokenDeck 没有改写它；请先备份并检查 vault.json。'
+      );
+    }
+
+    this.state = parsed;
+    this.state.settings.gateway = this.state.settings.gateway || {};
+    const gateway = this.state.settings.gateway;
+    if (typeof gateway.enabled !== 'boolean') gateway.enabled = true;
+    if (!Number.isInteger(gateway.port)) gateway.port = DEFAULT_GATEWAY_PORT;
+    if (gateway.token === undefined) gateway.token = null;
+
+    for (const record of this.state.keys) {
+      if (!record || typeof record !== 'object' || typeof record.id !== 'string' || !record.secret) {
+        throw new VaultError('保险库里有无法识别的密钥记录。为避免覆盖数据，TokenDeck 没有改写 vault.json。');
+      }
+      if (typeof record.enabled !== 'boolean') record.enabled = true;
+      if (!Array.isArray(record.models)) record.models = [];
+    }
+    const hadToken = Boolean(gateway.token);
+    this._ensureGatewayToken();
+    if (!hadToken) this._save();
+    return this;
+  }
+
+  _ensureState() {
+    if (!this.state) throw new VaultError('保险库尚未加载。');
+  }
+
+  _ensureGatewayToken() {
+    const gateway = this.state.settings.gateway;
+    if (gateway.token) return;
+    const token = this._newGatewayToken();
+    gateway.token = this.secretBox.encrypt(token);
+  }
+
+  _newGatewayToken() {
+    return `td_${crypto.randomBytes(24).toString('base64url')}`;
+  }
+
+  _save() {
+    const tempPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      fs.writeFileSync(tempPath, JSON.stringify(this.state, null, 2), { encoding: 'utf8', mode: 0o600 });
+      try {
+        fs.renameSync(tempPath, this.filePath);
+      } catch (error) {
+        // Windows can refuse to rename over a file that another handle has open.
+        // Fall back to replace-in-place after closing the temp file.
+        if (fs.existsSync(this.filePath)) fs.rmSync(this.filePath, { force: true });
+        fs.renameSync(tempPath, this.filePath);
+      }
+    } catch (error) {
+      try {
+        fs.rmSync(tempPath, { force: true });
+      } catch {
+        // best-effort cleanup only
+      }
+      throw new VaultError(`保存保险库失败：${error.message}`);
+    }
+  }
+
+  _find(id) {
+    const record = this.state.keys.find((item) => item.id === id);
+    if (!record) throw new UserError('找不到这把密钥，它可能已经被删除。');
+    return record;
+  }
+
+  _decryptRecord(record) {
+    return this.secretBox.decrypt(record.secret);
+  }
+
+  _recordOrDefault(data) {
+    const provider = getProvider(data.providerId);
+    if (!provider) throw new UserError('未知的服务商预设。');
+    const baseUrl = normalizeBaseUrl(data.baseUrl || provider.baseUrl);
+    const label = normalizeLabel(data.label, provider.shortName);
+    const apiKey = normalizeApiKey(data.apiKey);
+    let models = normalizeModels(data.models);
+    if (!models.length && provider.defaultModels.length) models = [...provider.defaultModels];
+    return { provider, baseUrl, label, apiKey, models };
+  }
+
+  hasDuplicateSecret({ providerId, baseUrl, apiKey, ignoreId = null }) {
+    for (const record of this.state.keys) {
+      if (record.id === ignoreId) continue;
+      if (record.providerId !== providerId || record.baseUrl !== baseUrl) continue;
+      try {
+        if (this._decryptRecord(record) === apiKey) return true;
+      } catch {
+        // An unreadable record is not a duplicate match.
+      }
+    }
+    return false;
+  }
+
+  listKeyRecords() {
+    this._ensureState();
+    return clone(this.state.keys);
+  }
+
+  getKeyRecord(id) {
+    this._ensureState();
+    return clone(this._find(id));
+  }
+
+  getKeySecret(id) {
+    this._ensureState();
+    return this._decryptRecord(this._find(id));
+  }
+
+  /**
+   * Renderer-safe metadata: never includes secret plaintext or the ciphertext
+   * envelope. The last four characters are only an identifier hint.
+   */
+  listKeyViews() {
+    this._ensureState();
+    return this.state.keys.map((record) => {
+      let maskedKey = '••••••••';
+      let unreadable = false;
+      try {
+        maskedKey = maskKey(this._decryptRecord(record));
+      } catch {
+        unreadable = true;
+      }
+      return {
+        id: record.id,
+        providerId: record.providerId,
+        label: record.label,
+        baseUrl: record.baseUrl,
+        models: [...record.models],
+        enabled: record.enabled !== false,
+        maskedKey,
+        unreadable,
+        createdAt: record.createdAt,
+        updatedAt: record.updatedAt,
+        lastCheck: record.lastCheck || null,
+        lastQuota: record.lastQuota || null
+      };
+    });
+  }
+
+  addKey(input) {
+    this._ensureState();
+    if (this.state.keys.length >= 100) throw new UserError('最多登记 100 把密钥。');
+    const { provider, baseUrl, label, apiKey, models } = this._recordOrDefault(input);
+    if (!this.secretBox.isAvailable()) {
+      throw new UserError('当前无法使用 Windows DPAPI，TokenDeck 不会以明文保存密钥。');
+    }
+    if (this.hasDuplicateSecret({ providerId: provider.id, baseUrl, apiKey })) {
+      throw new UserError('这把 API Key 已经登记在同一个服务商与地址下。');
+    }
+    const now = this._isoNow();
+    let envelope;
+    try {
+      envelope = this.secretBox.encrypt(apiKey);
+    } catch (error) {
+      throw new UserError(`加密失败，密钥没有保存：${error.message}`);
+    }
+    const record = {
+      id: this.idFactory(),
+      providerId: provider.id,
+      label,
+      baseUrl,
+      models,
+      secret: envelope,
+      enabled: input.enabled !== false,
+      createdAt: now,
+      updatedAt: now,
+      lastCheck: null,
+      lastQuota: null
+    };
+    this.state.keys.push(record);
+    this._save();
+    return clone(record);
+  }
+
+  updateKey(id, patch = {}) {
+    this._ensureState();
+    const record = this._find(id);
+    const oldSnapshot = {
+      providerId: record.providerId,
+      baseUrl: record.baseUrl
+    };
+
+    let provider = getProvider(record.providerId);
+    let nextProviderId = record.providerId;
+    if (patch.providerId !== undefined && patch.providerId !== record.providerId) {
+      provider = getProvider(patch.providerId);
+      if (!provider) throw new UserError('未知的服务商预设。');
+      nextProviderId = patch.providerId;
+    }
+
+    let nextBaseUrl = record.baseUrl;
+    if (patch.baseUrl !== undefined) {
+      const requested = String(patch.baseUrl).trim();
+      if (!requested) {
+        if (!provider.baseUrl) throw new UserError('请填写接口地址（Base URL）。');
+        nextBaseUrl = normalizeBaseUrl(provider.baseUrl);
+      } else {
+        nextBaseUrl = normalizeBaseUrl(requested);
+      }
+    }
+
+    let nextLabel = record.label;
+    if (patch.label !== undefined) nextLabel = normalizeLabel(patch.label, provider.shortName);
+
+    let nextModels = record.models;
+    if (patch.models !== undefined) nextModels = normalizeModels(patch.models);
+
+    let secretChanged = false;
+    let nextEnvelope = record.secret;
+    if (patch.apiKey !== undefined && String(patch.apiKey).trim() !== '') {
+      const apiKey = normalizeApiKey(patch.apiKey);
+      try {
+        nextEnvelope = this.secretBox.encrypt(apiKey);
+      } catch (error) {
+        throw new UserError(`加密失败，密钥没有保存：${error.message}`);
+      }
+      secretChanged = true;
+    }
+
+    const connectionChanged =
+      nextProviderId !== oldSnapshot.providerId ||
+      nextBaseUrl !== oldSnapshot.baseUrl ||
+      secretChanged;
+
+    if (connectionChanged && secretChanged) {
+      // Reject an exact duplicate under the new provider/base pair.
+      let newSecret;
+      try {
+        newSecret = this.secretBox.decrypt(nextEnvelope);
+      } catch {
+        newSecret = null;
+      }
+      if (
+        newSecret &&
+        this.hasDuplicateSecret({
+          providerId: nextProviderId,
+          baseUrl: nextBaseUrl,
+          apiKey: newSecret,
+          ignoreId: id
+        })
+      ) {
+        throw new UserError('这把 API Key 已经登记在同一个服务商与地址下。');
+      }
+    }
+
+    record.providerId = nextProviderId;
+    record.baseUrl = nextBaseUrl;
+    record.label = nextLabel;
+    record.models = nextModels;
+    record.secret = nextEnvelope;
+    if (patch.enabled !== undefined) record.enabled = Boolean(patch.enabled);
+    record.updatedAt = this._isoNow();
+    if (connectionChanged) {
+      record.lastCheck = null;
+      record.lastQuota = null;
+    }
+    this._save();
+    return clone(record);
+  }
+
+  removeKey(id) {
+    this._ensureState();
+    const index = this.state.keys.findIndex((item) => item.id === id);
+    if (index < 0) throw new UserError('找不到这把密钥，它可能已经被删除。');
+    const [removed] = this.state.keys.splice(index, 1);
+    this._save();
+    return removed.id;
+  }
+
+  clearKeys() {
+    this._ensureState();
+    const count = this.state.keys.length;
+    this.state.keys = [];
+    this._save();
+    return count;
+  }
+
+  updateKeyCheck(id, result) {
+    this._ensureState();
+    const record = this._find(id);
+    record.lastCheck = { ...result, checkedAt: this._isoNow() };
+    record.updatedAt = record.lastCheck.checkedAt;
+    this._save();
+    return clone(record);
+  }
+
+  updateKeyQuota(id, result) {
+    this._ensureState();
+    const record = this._find(id);
+    record.lastQuota = { ...result, checkedAt: this._isoNow() };
+    record.updatedAt = record.lastQuota.checkedAt;
+    this._save();
+    return clone(record);
+  }
+
+  setKeyEnabled(id, enabled) {
+    this._ensureState();
+    const record = this._find(id);
+    record.enabled = Boolean(enabled);
+    record.updatedAt = this._isoNow();
+    this._save();
+    return clone(record);
+  }
+
+  getGatewayEnabled() {
+    this._ensureState();
+    return this.state.settings.gateway.enabled !== false;
+  }
+
+  setGatewayEnabled(enabled) {
+    this._ensureState();
+    this.state.settings.gateway.enabled = Boolean(enabled);
+    this._save();
+  }
+
+  getGatewayPort() {
+    this._ensureState();
+    return this.state.settings.gateway.port || DEFAULT_GATEWAY_PORT;
+  }
+
+  setGatewayPort(port) {
+    this._ensureState();
+    this.state.settings.gateway.port = normalizePort(port);
+    this._save();
+  }
+
+  getGatewayToken() {
+    this._ensureState();
+    const gateway = this.state.settings.gateway;
+    if (!gateway.token) {
+      this._ensureGatewayToken();
+      this._save();
+    }
+    try {
+      return this.secretBox.decrypt(gateway.token);
+    } catch {
+      // The old token can no longer be decrypted (for example after a Windows
+      // profile or machine change). Rotate it rather than leaving a dead value.
+      return this.rotateGatewayToken();
+    }
+  }
+
+  rotateGatewayToken() {
+    this._ensureState();
+    const token = this._newGatewayToken();
+    this.state.settings.gateway.token = this.secretBox.encrypt(token);
+    this._save();
+    return token;
+  }
+}
+
+module.exports = { VaultStore, VaultError, DEFAULT_GATEWAY_PORT, defaultState };

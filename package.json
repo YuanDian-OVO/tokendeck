@@ -1,0 +1,32 @@
+{
+  "name": "tokendeck",
+  "productName": "TokenDeck",
+  "version": "0.1.0",
+  "description": "A local-first Windows desktop vault for AI API keys — DPAPI encrypted, with health checks, a free API directory, an OpenAI-compatible local gateway, and a usage dashboard.",
+  "main": "src/main/main.cjs",
+  "license": "MIT",
+  "author": "TokenDeck contributors",
+  "private": true,
+  "scripts": {
+    "build": "vite build",
+    "start": "npm run build && node scripts/run-electron.cjs --no-sandbox .",
+    "test": "node --test tests/*.test.cjs",
+    "test:dpapi": "node scripts/run-electron.cjs --no-sandbox scripts/dpapi-selftest.cjs",
+    "test:e2e": "node scripts/e2e-smoke.cjs",
+    "ui:preview": "node scripts/ui-preview.cjs",
+    "verify": "npm test && npm run test:dpapi && npm run build"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "lucide-react": "^1.96.0",
+    "playwright-core": "^1.66.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.6"
+  }
+}

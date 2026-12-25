@@ -1,0 +1,599 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Copy,
+  Eye,
+  EyeOff,
+  Lock,
+  Pencil,
+  RefreshCw,
+  Trash2,
+  Wallet,
+  X
+} from 'lucide-react';
+import {
+  cx,
+  formatDateTime,
+  formatShortTime,
+  getKeyStatus,
+  unwrapResult
+} from './lib.js';
+
+export function ProviderMark({ provider, small = false }) {
+  const mark = (provider && provider.mark) || '??';
+  const color = (provider && provider.color) || '#6f7185';
+  return (
+    <span
+      className={cx('provider-mark', small && 'is-small')}
+      style={{ '--mark': color }}
+      aria-hidden="true"
+    >
+      {mark}
+    </span>
+  );
+}
+
+export function StatusPill({ tone, label }) {
+  return (
+    <span className={cx('status-pill', tone)}>
+      <span className="status-pill-dot" aria-hidden="true" />
+      {label}
+    </span>
+  );
+}
+
+export function EmptyState({ Icon, title, text, action, compact = false }) {
+  return (
+    <div className={cx('empty-state', compact && 'is-compact')}>
+      <div className="empty-state-icon" aria-hidden="true">
+        <Icon size={compact ? 21 : 29} strokeWidth={1.7} />
+      </div>
+      <h3>{title}</h3>
+      <p>{text}</p>
+      {action ? <div className="empty-state-action">{action}</div> : null}
+    </div>
+  );
+}
+
+export function KeyCard({
+  item,
+  provider,
+  api,
+  busy,
+  onCheck,
+  onQuota,
+  onToggle,
+  onEdit,
+  onDelete,
+  showToast
+}) {
+  const [revealed, setRevealed] = useState(null);
+  const hideTimer = useRef(null);
+  const status = getKeyStatus(item);
+  const check = item.lastCheck;
+  const quota = item.lastQuota;
+  const checkBusy = Boolean(busy[`check:${item.id}`]);
+  const quotaBusy = Boolean(busy[`quota:${item.id}`]);
+  const toggleBusy = Boolean(busy[`toggle:${item.id}`]);
+
+  useEffect(() => {
+    return () => clearTimeout(hideTimer.current);
+  }, []);
+
+  useEffect(() => {
+    setRevealed(null);
+    clearTimeout(hideTimer.current);
+  }, [item.updatedAt]);
+
+  async function handleReveal() {
+    if (revealed) {
+      clearTimeout(hideTimer.current);
+      setRevealed(null);
+      return;
+    }
+    try {
+      const result = await api.revealKey(item.id);
+      unwrapResult(result, '无法显示这把密钥。');
+      setRevealed(result.apiKey);
+      clearTimeout(hideTimer.current);
+      hideTimer.current = setTimeout(() => setRevealed(null), 30000);
+    } catch (error) {
+      showToast(error.message || '无法显示这把密钥。', 'error');
+    }
+  }
+
+  async function handleCopy() {
+    try {
+      const result = await api.copyKey(item.id);
+      unwrapResult(result, '复制失败。');
+      showToast('已复制 API Key。Windows 剪贴板可能被其它程序读取。');
+    } catch (error) {
+      showToast(error.message || '复制失败。', 'error');
+    }
+  }
+
+  let quotaBody = null;
+  if (!provider?.hasBalance) {
+    quotaBody = (
+      <>
+        <div className="quota-top">
+          <span>余额查询</span>
+          <span className="quota-unavailable">未接入</span>
+        </div>
+        <p className="quota-desc">该服务商没有统一的余额接口，TokenDeck 不会猜测额度。</p>
+      </>
+    );
+  } else if (quota?.ok) {
+    const items = Array.isArray(quota.items) ? quota.items.slice(0, 4) : [];
+    quotaBody = (
+      <>
+        <div className="quota-top">
+          <span>余额快照</span>
+          <strong>{quota.summary || '—'}</strong>
+          <time title={formatDateTime(quota.checkedAt)}>{formatShortTime(quota.checkedAt)}</time>
+        </div>
+        {items.length > 0 ? (
+          <div className="quota-items">
+            {items.map((entry, index) => (
+              <div className="quota-item" key={`${entry.label}-${index}`}>
+                <span>{entry.label}</span>
+                <code>{entry.value ?? '—'}</code>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {quota.note ? <p className="quota-note">{quota.note}</p> : null}
+      </>
+    );
+  } else if (quota) {
+    quotaBody = (
+      <>
+        <div className="quota-top">
+          <span>余额查询未成功</span>
+          <time title={formatDateTime(quota.checkedAt)}>{formatShortTime(quota.checkedAt)}</time>
+        </div>
+        <p className="quota-desc">{quota.message || '服务商接口没有返回可用的余额数据。'}</p>
+      </>
+    );
+  } else {
+    quotaBody = (
+      <>
+        <div className="quota-top">
+          <span>余额快照</span>
+          <span className="quota-unavailable">尚未查询</span>
+        </div>
+        <p className="quota-desc">
+          {provider?.balanceHint ||
+            '点下方“查余额”会用这把密钥请求服务商的余额接口；只保存返回的金额字段与时间。'}
+        </p>
+      </>
+    );
+  }
+
+  return (
+    <article className={cx('key-card', !item.enabled && 'is-disabled')}>
+      <header className="key-card-head">
+        <ProviderMark provider={provider} />
+        <div className="key-card-title">
+          <h3 title={item.label}>{item.label}</h3>
+          <p>{provider?.name || item.providerId}</p>
+        </div>
+        <div className="key-card-head-right">
+          <StatusPill tone={status.tone} label={status.label} />
+          <label className="switch" title={item.enabled ? '点击停用这把密钥' : '点击启用这把密钥'}>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={item.enabled}
+              disabled={toggleBusy}
+              onChange={(event) => onToggle(item.id, event.target.checked)}
+              aria-label={`${item.enabled ? '停用' : '启用'} ${item.label}`}
+            />
+            <span className="switch-track" aria-hidden="true">
+              <span className="switch-thumb" />
+            </span>
+          </label>
+        </div>
+      </header>
+
+      <div className="secret-row">
+        <code className={cx('secret-value', revealed && 'revealed')}>{revealed ?? item.maskedKey}</code>
+        <button
+          type="button"
+          className="icon-button"
+          onClick={handleReveal}
+          title={revealed ? '隐藏密钥（30 秒后会自动隐藏）' : '显示密钥（30 秒后自动隐藏）'}
+          aria-label={revealed ? '隐藏密钥' : '显示密钥'}
+        >
+          {revealed ? <EyeOff size={16} /> : <Eye size={16} />}
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          onClick={handleCopy}
+          title="复制明文密钥"
+          aria-label="复制明文密钥"
+        >
+          <Copy size={16} />
+        </button>
+      </div>
+
+      {item.unreadable ? (
+        <div className="inline-warning">
+          <AlertTriangle size={14} />
+          当前 Windows 账户无法解密这把密钥，请重新保存它以恢复使用。
+        </div>
+      ) : null}
+
+      <div className="key-detail-row">
+        <span className="meta-label">接口</span>
+        <code className="meta-url" title={item.baseUrl}>
+          {item.baseUrl}
+        </code>
+      </div>
+      <div className="key-detail-row">
+        <span className="meta-label">模型</span>
+        <span
+          className="model-summary"
+          title={item.models.length ? item.models.join('\n') : '未填写模型 ID'}
+        >
+          {item.models.length
+            ? `${item.models.slice(0, 2).join(' · ')}${
+                item.models.length > 2 ? ` +${item.models.length - 2}` : ''
+              }`
+            : '未填模型'}
+        </span>
+      </div>
+
+      <div className={cx('check-box', status.tone)}>
+        <div className="check-box-main">
+          <span className="check-state">
+            <span className="check-dot" aria-hidden="true" />
+            {check ? status.label : '未测试'}
+          </span>
+          {check?.checkedAt ? (
+            <time title={formatDateTime(check.checkedAt)}>{formatShortTime(check.checkedAt)}</time>
+          ) : null}
+        </div>
+        {check ? (
+          <p className="check-desc" title={check.detail || ''}>
+            {check.detail || (check.ok ? '已确认可以完成推理请求。' : '未取得更多信息。')}
+          </p>
+        ) : (
+          <p className="check-desc">点击“测活”会发送一次真实的小请求，可能计入服务商用量。</p>
+        )}
+      </div>
+
+      <div className={cx('quota-box', quota?.ok ? 'is-ok' : quota ? 'is-bad' : 'is-idle')}>
+        {quotaBody}
+      </div>
+
+      <footer className="key-card-actions">
+        <button
+          type="button"
+          className="btn btn-soft btn-small"
+          onClick={() => onCheck(item.id)}
+          disabled={checkBusy}
+        >
+          <RefreshCw size={15} className={checkBusy ? 'spin' : ''} />
+          {checkBusy ? '测活中…' : '测活'}
+        </button>
+        <button
+          type="button"
+          className="btn btn-soft btn-small"
+          onClick={() => onQuota(item.id)}
+          disabled={!provider?.hasBalance || quotaBusy}
+          title={provider?.hasBalance ? '查询服务商余额接口' : '该服务商没有统一的余额查询接口'}
+        >
+          <Wallet size={15} />
+          {quotaBusy ? '查询中…' : '查余额'}
+        </button>
+        <span className="spacer" />
+        <button
+          type="button"
+          className="icon-button"
+          onClick={() => onEdit(item)}
+          title="编辑密钥"
+          aria-label={`编辑 ${item.label}`}
+        >
+          <Pencil size={16} />
+        </button>
+        <button
+          type="button"
+          className="icon-button danger"
+          onClick={() => onDelete(item)}
+          title="删除密钥"
+          aria-label={`删除 ${item.label}`}
+        >
+          <Trash2 size={16} />
+        </button>
+      </footer>
+    </article>
+  );
+}
+
+export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }) {
+  const isEdit = mode === 'edit';
+  const startProvider =
+    providers.find((provider) => provider.id === (isEdit ? initial.providerId : initial?.providerId)) ||
+    providers[0];
+  const [form, setForm] = useState(() => ({
+    providerId: startProvider.id,
+    label: isEdit ? initial.label : initial?.label || '',
+    baseUrl: isEdit
+      ? initial.baseUrl
+      : typeof initial?.baseUrl === 'string'
+        ? initial.baseUrl
+        : startProvider.baseUrl || '',
+    models: isEdit
+      ? initial.models.join('\n')
+      : typeof initial?.models === 'string'
+        ? initial.models
+        : startProvider.defaultModels.join('\n'),
+    apiKey: ''
+  }));
+  const [showKey, setShowKey] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const provider = providers.find((entry) => entry.id === form.providerId) || providers[0];
+  const title = isEdit ? '编辑密钥' : '登记新密钥';
+
+  useEffect(() => {
+    function handleKeyDown(event) {
+      if (event.key === 'Escape' && !saving) onClose();
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [onClose, saving]);
+
+  function updateField(field, value) {
+    setForm((previous) => ({ ...previous, [field]: value }));
+    if (error) setError('');
+  }
+
+  function handleProviderChange(event) {
+    const nextId = event.target.value;
+    const nextProvider = providers.find((entry) => entry.id === nextId);
+    if (!nextProvider) return;
+    setForm((previous) => ({
+      ...previous,
+      providerId: nextId,
+      baseUrl: nextProvider.baseUrl || '',
+      models: nextProvider.defaultModels.join('\n')
+    }));
+    if (error) setError('');
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError('');
+    const payload = {
+      providerId: form.providerId,
+      label: form.label.trim(),
+      baseUrl: form.baseUrl.trim(),
+      models: form.models,
+      apiKey: form.apiKey.trim()
+    };
+    try {
+      const result = isEdit
+        ? await api.updateKey(initial.id, payload)
+        : await api.addKey(payload);
+      unwrapResult(result, '保存失败。');
+      onSaved(isEdit ? '密钥已更新并保持加密。' : '密钥已加密保存到本地保险库。');
+    } catch (submitError) {
+      setError(submitError.message || '保存失败，请稍后再试。');
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !saving) onClose();
+      }}
+    >
+      <div className="modal-card key-modal" role="dialog" aria-modal="true" aria-labelledby="key-modal-title">
+        <header className="modal-head">
+          <div>
+            <p className="eyebrow">{isEdit ? 'EDIT KEY' : 'NEW KEY'}</p>
+            <h2 id="key-modal-title">{title}</h2>
+          </div>
+          <button
+            type="button"
+            className="icon-button modal-close"
+            onClick={onClose}
+            disabled={saving}
+            aria-label="关闭"
+          >
+            <X size={19} />
+          </button>
+        </header>
+
+        <form onSubmit={handleSubmit}>
+          {error ? (
+            <div className="form-error" role="alert">
+              <AlertTriangle size={15} />
+              <span>{error}</span>
+            </div>
+          ) : null}
+
+          <div className="field-grid">
+            <label className="field">
+              <span>服务商</span>
+              <select value={form.providerId} onChange={handleProviderChange} disabled={saving}>
+                {providers.map((entry) => (
+                  <option value={entry.id} key={entry.id}>
+                    {entry.name} · {entry.region}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>显示名称</span>
+              <input
+                type="text"
+                value={form.label}
+                maxLength={60}
+                onChange={(event) => updateField('label', event.target.value)}
+                placeholder={`留空则使用「${provider?.shortName || '服务商'}」`}
+                disabled={saving}
+                autoFocus
+              />
+            </label>
+          </div>
+
+          <label className="field">
+            <span>接口地址（Base URL）</span>
+            <input
+              type="url"
+              value={form.baseUrl}
+              onChange={(event) => updateField('baseUrl', event.target.value)}
+              placeholder={provider?.id === 'custom' ? 'https://example.com/v1' : provider?.baseUrl}
+              required
+              spellCheck={false}
+              disabled={saving}
+            />
+          </label>
+
+          <label className="field">
+            <span>
+              API Key
+              {isEdit ? <em> · 留空则保留已保存的密钥</em> : null}
+            </span>
+            <div className="secret-field">
+              <input
+                type={showKey ? 'text' : 'password'}
+                value={form.apiKey}
+                onChange={(event) => updateField('apiKey', event.target.value)}
+                placeholder={isEdit ? '已加密保存；如需更换再粘贴新的 Key' : '粘贴 API Key'}
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                disabled={saving}
+                required={!isEdit}
+              />
+              <button
+                type="button"
+                className="field-icon-button"
+                onClick={() => setShowKey((value) => !value)}
+                aria-label={showKey ? '隐藏正在输入的密钥' : '显示正在输入的密钥'}
+                title={showKey ? '隐藏密钥' : '显示密钥'}
+              >
+                {showKey ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </div>
+            <small>
+              <Lock size={12} />
+              保存时使用 Windows DPAPI 加密；已保存的明文不会再回到这个表单。
+            </small>
+          </label>
+
+          <label className="field">
+            <span>模型 ID</span>
+            <textarea
+              rows={3}
+              value={form.models}
+              onChange={(event) => updateField('models', event.target.value)}
+              placeholder={'每行一个，或用逗号分隔，例如：\ndeepseek-chat\ndeepseek-reasoner'}
+              spellCheck={false}
+              disabled={saving}
+            />
+            <small>测活使用列表里的第一个模型；网关只会把包含该模型的请求路由到这把密钥。编辑时清空列表会让它无法被路由。</small>
+          </label>
+
+          <div className="provider-note">
+            <span>{provider?.note || 'OpenAI 兼容接口'}</span>
+            {provider?.balance ? <b>支持余额查询</b> : null}
+          </div>
+
+          <footer className="modal-actions">
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
+              取消
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              <Lock size={15} />
+              {saving ? '正在保存…' : isEdit ? '保存修改' : '加密保存'}
+            </button>
+          </footer>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+export function ConfirmDialog({ dialog, onClose }) {
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const danger = dialog.tone === 'danger';
+
+  useEffect(() => {
+    function handleKeyDown(event) {
+      if (event.key === 'Escape' && !submitting) onClose();
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [onClose, submitting]);
+
+  async function handleConfirm() {
+    if (submitting) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      await dialog.onConfirm();
+      onClose();
+    } catch (confirmError) {
+      setError(confirmError.message || '操作没有完成。');
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !submitting) onClose();
+      }}
+    >
+      <div className="modal-card confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+        <div className={cx('confirm-icon', danger && 'is-danger')} aria-hidden="true">
+          {danger ? <AlertTriangle size={24} /> : <Lock size={24} />}
+        </div>
+        <h2 id="confirm-title">{dialog.title}</h2>
+        <p className="confirm-message">{dialog.message}</p>
+        {dialog.detail ? <p className="confirm-detail">{dialog.detail}</p> : null}
+        {error ? (
+          <div className="form-error" role="alert">
+            <AlertTriangle size={15} />
+            <span>{error}</span>
+          </div>
+        ) : null}
+        <div className="modal-actions">
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={submitting}>
+            取消
+          </button>
+          <button
+            type="button"
+            className={cx('btn', danger ? 'btn-danger' : 'btn-primary')}
+            onClick={handleConfirm}
+            disabled={submitting}
+          >
+            {submitting ? '正在处理…' : dialog.confirmLabel || '确认'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
