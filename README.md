@@ -4,7 +4,7 @@
 
 TokenDeck 是一个面向 Windows 的本地优先（local-first）API Key 工作台：用 Windows DPAPI 加密保存密钥，真实测活、查询可得的余额，并提供一份核对过来源的免费 API 目录、一个只监听回环地址的 OpenAI 兼容本地网关，以及本地用量看板。
 
-> 当前版本：**0.1.0（初始开源版）**。这是一个小型本地工具，尚未经过独立安全审计，也没有签名安装包。
+> 当前版本：**0.1.0（初始开源版）**。这是一个小型本地工具，尚未经过独立安全审计，也没有签名安装包。可以用 `npm run package` 生成一个未签名的 Windows x64 可执行目录（见下文）。
 
 ![TokenDeck 总览界面（合成演示数据，不是 Electron 实机截图）](docs/screenshots/overview.png)
 
@@ -32,9 +32,21 @@ npm run build
 npm start
 ```
 
-`npm start` 会先构建前端，再用工作区里的 Electron 启动桌面窗口。开发运行器会把 Electron 的 user-data-dir 放在 `.tmp/electron-profile`，并在需要时传入 `--no-sandbox` 以兼容受限终端；因此开发时数据不会写到你的正式 AppData 目录。
+`npm start` 会先构建前端，再用工作区里的 Electron 启动桌面窗口。开发运行器会把 Electron 的 user-data-dir 放在 `.tmp/electron-profile`；启动参数里带有 `--no-sandbox` 以兼容受限环境。因此开发时数据不会写到你的正式 AppData 目录。
 
 如果 Electron 的安装后下载因企业代理证书失败，可在当前终端临时设置 `NODE_OPTIONS=--use-system-ca` 后重跑 `node node_modules/electron/install.js`。
+
+### 生成 Windows 可执行目录
+
+```powershell
+npm run package
+# 输出：release\TokenDeck-win32-x64\TokenDeck.exe（未签名目录，不是安装包）
+
+$env:TOKENDECK_E2E_EXE = (Resolve-Path 'release\TokenDeck-win32-x64\TokenDeck.exe').Path
+npm run test:e2e   # 对打包后的 exe 再跑同一套真实 Electron 冒烟
+```
+
+打包脚本使用 `@electron/packager`（asar、只带运行时所需文件）。`release/` 不进入 git。打包版在本机通过的是带 `--no-sandbox --user-data-dir=...` 的自动化冒烟；**尚未验证**普通用户干净环境里直接双击、无需额外参数的启动。
 
 ### 验证
 
@@ -55,8 +67,9 @@ npm run ui:preview     # 无头 Edge + 合成数据重新生成 docs/screenshots
 | `npm run test:e2e` | 通过：真实 Electron 窗口中通过 UI 登记密钥 → 加密落盘 → 显示/隐藏 → 回环网关 Bearer 鉴权并列出模型 |
 | `npm run build` | 通过 |
 | `npm run ui:preview` | 通过：7 张 1440×940 截图（6 个页面 + 新增密钥弹窗） |
+| `npm run package` → 打包版 `npm run test:e2e` | 通过：生成 `release\TokenDeck-win32-x64\TokenDeck.exe`，并通过同一套 UI → DPAPI 保险库 → 显示/隐藏 → 回环网关测试 |
 
-**尚未验证 / 尚未交付**：签名安装包、无管理员权限的普通用户命令行机器上的打包运行、真实服务商密钥的联网测活/余额查询（本仓库测试都使用合成密钥与本地模拟上游，不消耗真实额度）。
+**尚未验证 / 尚未交付**：签名安装包、普通用户干净机器上无需额外参数直接双击打包版、真实服务商密钥的联网测活/余额查询（本仓库测试都使用合成密钥与本地模拟上游，不消耗真实额度）。
 
 ## 使用方式
 
@@ -99,7 +112,7 @@ src/main/      Electron main：窗口、IPC、保险库与网关生命周期
 src/preload/   contextBridge 暴露的 window.tokenDeck
 src/renderer/  React 界面（6 个页面 + 共享组件 + 纯 CSS 设计系统）
 tests/         51 个 node:test 单元测试
-scripts/       DPAPI 自检、真实 Electron E2E、界面预览截图、Electron 启动器
+scripts/       DPAPI 自检、真实 Electron E2E、界面预览截图、Electron 启动器、Windows 打包
 docs/          界面截图
 ```
 
@@ -109,6 +122,7 @@ docs/          界面截图
 - 依赖：React 19 + Vite 8；测试用 Node 内置 `node:test` 与 `playwright-core`（Electron 自动化/Edge 预览）。
 - 目录数据：`src/core/directory.cjs` 中静态保存了来源链接、核对日期与条目；更新目录请直接改该文件并同步更新测试。
 - 贡献前请至少运行 `npm run verify`（= `npm test` + `npm run test:dpapi` + `npm run build`）；涉及 UI 的改动再运行 `npm run test:e2e`。
+- 发布打包：运行 `npm run package`；需改打包行为时改 `scripts/package.cjs`。当前产物未签名。
 
 ## License
 

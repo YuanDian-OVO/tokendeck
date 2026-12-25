@@ -14,6 +14,7 @@ const electronPath = require('electron');
 
 const root = path.resolve(__dirname, '..');
 const profileDir = path.join(root, '.tmp', 'e2e-profile');
+const packagedExe = process.env.TOKENDECK_E2E_EXE && path.resolve(process.env.TOKENDECK_E2E_EXE);
 const secret = 'sk-e2e-dpapi-0123456789abcdef';
 const keyLabel = 'E2E 临时密钥';
 
@@ -24,9 +25,12 @@ async function main() {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
 
+  const launchArgs = ['--no-sandbox', `--user-data-dir=${profileDir}`];
+  if (!packagedExe) launchArgs.push('.');
+
   const electronApp = await electron.launch({
-    executablePath: electronPath,
-    args: ['--no-sandbox', `--user-data-dir=${profileDir}`, '.'],
+    executablePath: packagedExe || electronPath,
+    args: launchArgs,
     cwd: root,
     env,
     timeout: 60000
@@ -118,7 +122,7 @@ async function main() {
     assert.deepEqual(pageErrors, [], `renderer errors: ${pageErrors.join('; ')}`);
 
     console.log(
-      'TokenDeck E2E passed: Electron window -> UI add key -> dpapi-v1 vault -> reveal/hide -> loopback gateway bearer auth/models.'
+      `TokenDeck E2E passed${packagedExe ? ' (packaged app)' : ''}: Electron window -> UI add key -> dpapi-v1 vault -> reveal/hide -> loopback gateway bearer auth/models.`
     );
   } finally {
     await electronApp.close().catch(() => {});
