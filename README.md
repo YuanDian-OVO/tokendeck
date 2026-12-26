@@ -46,7 +46,11 @@ $env:TOKENDECK_E2E_EXE = (Resolve-Path 'release\TokenDeck-win32-x64\TokenDeck.ex
 npm run test:e2e   # 对打包后的 exe 再跑同一套真实 Electron 冒烟
 ```
 
-打包脚本使用 `@electron/packager`（asar、只带运行时所需文件）。`release/` 不进入 git。打包版在本机通过的是带 `--no-sandbox --user-data-dir=...` 的自动化冒烟；**尚未验证**普通用户干净环境里直接双击、无需额外参数的启动。
+打包脚本使用 `@electron/packager`（asar、只带运行时所需文件）。`release/` 不进入 git。打包版在本机通过的是带 `--no-sandbox --user-data-dir=...` 的自动化冒烟。
+
+**无参数启动验收（2026-12-26）**：把发行 zip 解压到**工作区之外**的普通目录，清除测试用的 `%APPDATA%\TokenDeck` 后，不带任何启动参数打开主程序，窗口正常显示「总览 · TokenDeck」，并在默认 `%APPDATA%\TokenDeck` 自动创建 `vault.json`、`usage.json`。这是同一台 Windows 机器、全新用户数据的干净解压验收；尚未在其他电脑、其他 Windows 账户或签名安装器中验证。
+
+> **Windows 启动排错**：如果在带有 `Low Mandatory Level` 标签的工作区（例如 DSH 的 workspace-write 目录）里直接运行刚构建出的 exe，进程会继承低完整性级别，可能报 `Lock file can not be created: 拒绝访问 (0x5)`，或在 Electron 启动早期以 `STATUS_BREAKPOINT (0x80000003)` 退出。这是外层沙箱标签，不是 TokenDeck 的代码问题。请把发行 zip 解压或复制到普通用户目录（如下载目录、`%TEMP%`）再运行；可用 `icacls <exe>` 查看标签。参考 [deepseek-harness discussion #9314](https://github.com/deepseek-ai/deepseek-harness/discussions/9314)。
 
 ### 验证
 
@@ -68,8 +72,9 @@ npm run ui:preview     # 无头 Edge + 合成数据重新生成 docs/screenshots
 | `npm run build` | 通过 |
 | `npm run ui:preview` | 通过：7 张 1440×940 截图（6 个页面 + 新增密钥弹窗） |
 | `npm run package` → 打包版 `npm run test:e2e` | 通过：生成 `release\TokenDeck-win32-x64\TokenDeck.exe`，并通过同一套 UI → DPAPI 保险库 → 显示/隐藏 → 回环网关测试 |
+| 无参数启动（P0，2026-12-26） | 通过：发行 zip 解压到工作区外 `%TEMP%`、清理旧测试 userData 后无任何参数启动；主进程命令行只有 exe 路径，窗口标题「总览 · TokenDeck」，默认 `%APPDATA%\TokenDeck` 自动创建 `vault.json` / `usage.json` |
 
-**尚未验证 / 尚未交付**：签名安装包、普通用户干净机器上无需额外参数直接双击打包版、真实服务商密钥的联网测活/余额查询（本仓库测试都使用合成密钥与本地模拟上游，不消耗真实额度）。
+**尚未验证 / 尚未交付**：签名安装包、其他电脑或其他 Windows 账户上的无参数启动、真实服务商密钥的联网测活/余额查询（本仓库测试都使用合成密钥与本地模拟上游，不消耗真实额度）。
 
 ## 使用方式
 
