@@ -62,7 +62,7 @@ npm run build          # Vite 生产构建
 npm run ui:preview     # 无头 Edge + 合成数据重新生成 docs/screenshots/*.png
 ```
 
-在作者的本机验证记录（2026-12-25，Windows，Node 24.17、Electron 45.8.2）：
+在作者的本机验证记录（2026-12-25 至 2026-12-26，Windows，Node 24.17、Electron 45.8.2）：
 
 | 检查 | 结果 |
 | --- | --- |
@@ -73,8 +73,19 @@ npm run ui:preview     # 无头 Edge + 合成数据重新生成 docs/screenshots
 | `npm run ui:preview` | 通过：7 张 1440×940 截图（6 个页面 + 新增密钥弹窗） |
 | `npm run package` → 打包版 `npm run test:e2e` | 通过：生成 `release\TokenDeck-win32-x64\TokenDeck.exe`，并通过同一套 UI → DPAPI 保险库 → 显示/隐藏 → 回环网关测试 |
 | 无参数启动（P0，2026-12-26） | 通过：发行 zip 解压到工作区外 `%TEMP%`、清理旧测试 userData 后无任何参数启动；主进程命令行只有 exe 路径，窗口标题「总览 · TokenDeck」，默认 `%APPDATA%\TokenDeck` 自动创建 `vault.json` / `usage.json` |
+| 真实服务商验收（P1，2026-12-26） | 通过（仅 DeepSeek、单次、同机同账户）：真实测活 HTTP 200；余额接口查询成功（账户金额不公开）；本地网关用 `deepseek-chat` 完成一次真实对话，用量记录为 12 tokens、308 ms |
 
-**尚未验证 / 尚未交付**：签名安装包、其他电脑或其他 Windows 账户上的无参数启动、真实服务商密钥的联网测活/余额查询（本仓库测试都使用合成密钥与本地模拟上游，不消耗真实额度）。
+**尚未验证 / 尚未交付**：签名安装包、其他电脑或其他 Windows 账户上的无参数启动；真实联网验收只覆盖 DeepSeek 的 `deepseek-chat` 一次，Moonshot / SiliconFlow / OpenRouter 的余额接口和其他模型仍只有单元测试或 fixture；目录尚未逐条线上复核。自动化测试使用合成密钥与本地模拟上游，不消耗真实额度。
+
+### P1：DeepSeek 真实联网验收（2026-12-26）
+
+在隔离的临时 userData 中，经界面登记一把可撤销的 DeepSeek 测试 Key（不把 Key 写进仓库、文档或截图；临时 profile 已在验收后删除）。
+
+- “测活”：HTTP 200，`status=ok`，`deepseek-chat` 返回有效响应。
+- “查余额”：HTTP 200，查询成功；账户余额数值不公开。
+- 本地网关：`POST /v1/chat/completions` 返回 200 并收到回复；用量记录 `totalTokens=12`（prompt 11 + completion 1）、`durationMs=308`，随后在用量页面看到这条记录。
+- 保险库落盘检查：密钥字段是 `dpapi-v1` 密文封套，文件中没有该 Key 的明文。
+- 局限：只验收了这一家服务商、一把 Key、一个模型的一次最小调用；不应把这次结果外推到其他服务商、模型或余额接口的长期可用性。
 
 ## 使用方式
 
