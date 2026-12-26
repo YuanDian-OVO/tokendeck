@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const MAX_CALL_RECORDS = 200;
+const MAX_ATTEMPTS_PER_CALL = 12;
 
 function emptyState() {
   return { version: 1, calls: [] };
@@ -12,6 +13,21 @@ function emptyState() {
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
+}
+
+function sanitizeAttempts(input) {
+  if (!Array.isArray(input)) return [];
+  return input.slice(0, MAX_ATTEMPTS_PER_CALL).map((attempt) => ({
+    keyId: attempt && typeof attempt.keyId === 'string' ? attempt.keyId : null,
+    keyLabel: attempt && typeof attempt.keyLabel === 'string' ? attempt.keyLabel.slice(0, 80) : '',
+    providerId: attempt && typeof attempt.providerId === 'string' ? attempt.providerId.slice(0, 80) : null,
+    model: attempt && typeof attempt.model === 'string' ? attempt.model.slice(0, 160) : '',
+    ok: Boolean(attempt && attempt.ok),
+    httpStatus: attempt && Number.isInteger(attempt.httpStatus) ? attempt.httpStatus : null,
+    durationMs:
+      attempt && Number.isFinite(attempt.durationMs) ? Math.max(0, Math.round(attempt.durationMs)) : null,
+    error: attempt && attempt.error ? String(attempt.error).slice(0, 220) : null
+  }));
 }
 
 /**
@@ -101,7 +117,9 @@ class UsageStore {
       promptTokens: Number.isFinite(entry.promptTokens) ? entry.promptTokens : null,
       completionTokens: Number.isFinite(entry.completionTokens) ? entry.completionTokens : null,
       totalTokens: Number.isFinite(entry.totalTokens) ? entry.totalTokens : null,
-      error: entry.error ? String(entry.error).slice(0, 300) : null
+      error: entry.error ? String(entry.error).slice(0, 300) : null,
+      routeName: typeof entry.routeName === 'string' ? entry.routeName.slice(0, 32) : null,
+      attempts: sanitizeAttempts(entry.attempts)
     };
     this.state.calls.unshift(record);
     if (this.state.calls.length > MAX_CALL_RECORDS) this.state.calls.length = MAX_CALL_RECORDS;
@@ -123,9 +141,15 @@ class UsageStore {
     let completionTokens = 0;
     let totalTokens = 0;
     let callsWithTokens = 0;
+    let routeCalls = 0;
+    let recoveredCalls = 0;
     for (const call of calls) {
       if (call.ok) okCalls += 1;
       else failedCalls += 1;
+      if (call.routeName) routeCalls += 1;
+      if (call.ok && Array.isArray(call.attempts) && call.attempts.some((attempt) => !attempt.ok)) {
+        recoveredCalls += 1;
+      }
       if (Number.isFinite(call.totalTokens)) {
         totalTokens += call.totalTokens;
         callsWithTokens += 1;
@@ -141,6 +165,8 @@ class UsageStore {
       completionTokens,
       totalTokens,
       callsWithTokens,
+      routeCalls,
+      recoveredCalls,
       callsRetained: calls.length,
       callsLimit: MAX_CALL_RECORDS,
       lastCallAt: calls.length ? calls[0].at : null
@@ -156,4 +182,4 @@ class UsageStore {
   }
 }
 
-module.exports = { UsageStore, MAX_CALL_RECORDS };
+module.exports = { UsageStore, MAX_CALL_RECORDS, sanitizeAttempts };

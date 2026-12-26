@@ -124,10 +124,88 @@ function buildDemoState() {
   ];
 
   const calls = [
-    { id: 'demo-call-1', at: iso(minutes(4)), keyId: 'demo-deepseek', keyLabel: 'DeepSeek 主力', providerId: 'deepseek', model: 'deepseek-chat', endpoint: 'chat.completions', stream: false, ok: true, httpStatus: 200, durationMs: 684, promptTokens: 412, completionTokens: 96, totalTokens: 508, error: null },
+    {
+      id: 'demo-call-1',
+      at: iso(minutes(4)),
+      keyId: 'demo-moonshot',
+      keyLabel: 'Kimi 长文本',
+      providerId: 'moonshot',
+      model: 'combo:daily',
+      routeName: 'daily',
+      endpoint: 'chat.completions',
+      stream: false,
+      ok: true,
+      httpStatus: 200,
+      durationMs: 1842,
+      promptTokens: 412,
+      completionTokens: 96,
+      totalTokens: 508,
+      error: null,
+      attempts: [
+        {
+          keyId: 'demo-deepseek',
+          keyLabel: 'DeepSeek 主力',
+          providerId: 'deepseek',
+          model: 'deepseek-chat',
+          ok: false,
+          httpStatus: 429,
+          durationMs: 286,
+          error: 'Rate limit exceeded'
+        },
+        {
+          keyId: 'demo-moonshot',
+          keyLabel: 'Kimi 长文本',
+          providerId: 'moonshot',
+          model: 'kimi-k2.5',
+          ok: true,
+          httpStatus: 200,
+          durationMs: 1510,
+          error: null
+        }
+      ]
+    },
     { id: 'demo-call-2', at: iso(minutes(18)), keyId: 'demo-openrouter', keyLabel: 'OpenRouter 免费模型', providerId: 'openrouter', model: 'qwen/qwen3-coder:free', endpoint: 'chat.completions', stream: true, ok: true, httpStatus: 200, durationMs: 1320, promptTokens: 630, completionTokens: 210, totalTokens: 840, error: null },
     { id: 'demo-call-3', at: iso(hours(2)), keyId: 'demo-moonshot', keyLabel: 'Kimi 长文本', providerId: 'moonshot', model: 'kimi-k2.5', endpoint: 'chat.completions', stream: false, ok: true, httpStatus: 200, durationMs: 920, promptTokens: 280, completionTokens: 140, totalTokens: 420, error: null },
-    { id: 'demo-call-4', at: iso(days(1) + hours(1)), keyId: 'demo-deepseek', keyLabel: 'DeepSeek 主力', providerId: 'deepseek', model: 'deepseek-reasoner', endpoint: 'chat.completions', stream: false, ok: false, httpStatus: 429, durationMs: 310, promptTokens: null, completionTokens: null, totalTokens: null, error: 'rate_limited' },
+    {
+      id: 'demo-call-4',
+      at: iso(days(1) + hours(1)),
+      keyId: 'demo-moonshot',
+      keyLabel: 'Kimi 长文本',
+      providerId: 'moonshot',
+      model: 'combo:daily',
+      routeName: 'daily',
+      endpoint: 'chat.completions',
+      stream: false,
+      ok: false,
+      httpStatus: 429,
+      durationMs: 1230,
+      promptTokens: null,
+      completionTokens: null,
+      totalTokens: null,
+      error: '组合路由的候选均返回错误：HTTP 429 rate limit exceeded',
+      attempts: [
+        {
+          keyId: 'demo-deepseek',
+          keyLabel: 'DeepSeek 主力',
+          providerId: 'deepseek',
+          model: 'deepseek-chat',
+          ok: false,
+          httpStatus: 503,
+          durationMs: 340,
+          error: 'Service temporarily unavailable'
+        },
+        {
+          keyId: 'demo-moonshot',
+          keyLabel: 'Kimi 长文本',
+          providerId: 'moonshot',
+          model: 'kimi-k2.5',
+          ok: false,
+          httpStatus: 429,
+          durationMs: 880,
+          error: 'Rate limit exceeded'
+        }
+      ]
+    },
     { id: 'demo-call-5', at: iso(days(2) + hours(2)), keyId: 'demo-openrouter', keyLabel: 'OpenRouter 免费模型', providerId: 'openrouter', model: 'deepseek/deepseek-r1:free', endpoint: 'chat.completions', stream: false, ok: true, httpStatus: 200, durationMs: 1570, promptTokens: 1020, completionTokens: 360, totalTokens: 1380, error: null },
     { id: 'demo-call-6', at: iso(days(3) + hours(4)), keyId: 'demo-deepseek', keyLabel: 'DeepSeek 主力', providerId: 'deepseek', model: 'deepseek-chat', endpoint: 'chat.completions', stream: false, ok: true, httpStatus: 200, durationMs: 590, promptTokens: 256, completionTokens: 72, totalTokens: 328, error: null }
   ];
@@ -140,6 +218,8 @@ function buildDemoState() {
     completionTokens: 878,
     totalTokens: 3476,
     callsWithTokens: 5,
+    routeCalls: calls.filter((call) => call.routeName).length,
+    recoveredCalls: calls.filter((call) => call.ok && call.attempts?.some((attempt) => !attempt.ok)).length,
     callsRetained: calls.length,
     callsLimit: 200,
     lastCallAt: calls[0].at
@@ -148,7 +228,7 @@ function buildDemoState() {
   return {
     app: {
       name: 'TokenDeck',
-      version: '0.1.0',
+      version: '0.2.0',
       platform: 'win32',
       dataDir: 'C:\\Users\\you\\AppData\\Roaming\\TokenDeck',
       dpapiAvailable: true,
@@ -157,6 +237,31 @@ function buildDemoState() {
     providers: allProviderViews(),
     directory: directoryView(),
     keys,
+    routes: [
+      {
+        id: 'demo-route-daily',
+        name: 'daily',
+        steps: [
+          { keyId: 'demo-deepseek', model: 'deepseek-chat' },
+          { keyId: 'demo-moonshot', model: 'kimi-k2.5' },
+          { keyId: 'demo-siliconflow', model: 'tencent/Hunyuan-MT-7B' }
+        ],
+        enabled: true,
+        createdAt: iso(days(6)),
+        updatedAt: iso(hours(1))
+      },
+      {
+        id: 'demo-route-longform',
+        name: 'longform',
+        steps: [
+          { keyId: 'demo-deepseek', model: 'deepseek-reasoner' },
+          { keyId: 'demo-moonshot', model: 'kimi-k2-turbo' }
+        ],
+        enabled: false,
+        createdAt: iso(days(5)),
+        updatedAt: iso(days(1))
+      }
+    ],
     gateway: {
       running: true,
       host: '127.0.0.1',
@@ -234,6 +339,10 @@ async function main() {
         updateKey: () => ok(),
         removeKey: () => ok(),
         setKeyEnabled: () => ok(),
+        addRoute: () => ok(),
+        updateRoute: () => ok(),
+        setRouteEnabled: () => ok(),
+        removeRoute: () => ok(),
         checkKey: () => ok({ result: { ok: true, status: 'ok', httpStatus: 200, detail: '演示模式', model: 'demo', providerId: 'deepseek' } }),
         queryQuota: () => ok({ result: { ok: true, supported: true, summary: '演示模式', items: [] } }),
         revealKey: () => Promise.resolve({ ok: false, error: '界面预览使用合成数据。' }),
@@ -250,11 +359,59 @@ async function main() {
       };
     }, state);
 
+    async function reportLayout(label) {
+      const result = await page.evaluate(() => {
+        const viewportWidth = window.innerWidth;
+        const visibleOffenders = [];
+        for (const element of document.querySelectorAll('body *')) {
+          const rect = element.getBoundingClientRect();
+          const style = window.getComputedStyle(element);
+          if (!rect.width || !rect.height || style.visibility === 'hidden' || style.display === 'none') continue;
+          if (rect.right <= viewportWidth + 1 && rect.left >= -1) continue;
+          if (element.closest('.calls-table-wrap, .code-block, .key-modal, .route-modal, .modal-card')) continue;
+          visibleOffenders.push({
+            tag: element.tagName.toLowerCase(),
+            className: typeof element.className === 'string' ? element.className : '',
+            left: Math.round(rect.left),
+            right: Math.round(rect.right),
+            overflowX: style.overflowX
+          });
+        }
+        const routeFlow = document.querySelector('.route-flow');
+        const routeView = document.querySelector('.routes-view');
+        const callAttempts = document.querySelector('.call-attempts-panel');
+        return {
+          viewportWidth,
+          documentScrollWidth: document.documentElement.scrollWidth,
+          visibleOffenders: visibleOffenders.slice(0, 12),
+          routeViewWidth: routeView ? Math.round(routeView.getBoundingClientRect().width) : null,
+          routeViewHeight: routeView ? Math.round(routeView.getBoundingClientRect().height) : null,
+          routeFlow: routeFlow
+            ? {
+                width: Math.round(routeFlow.getBoundingClientRect().width),
+                scrollWidth: routeFlow.scrollWidth
+              }
+            : null,
+          callAttempts: callAttempts
+            ? {
+                width: Math.round(callAttempts.getBoundingClientRect().width),
+                scrollWidth: callAttempts.scrollWidth
+              }
+            : null
+        };
+      });
+      console.log(`layout ${label}: ${JSON.stringify(result)}`);
+      if (result.documentScrollWidth > result.viewportWidth + 1) {
+        throw new Error(`${label} 页面出现横向溢出：viewport ${result.viewportWidth} / document ${result.documentScrollWidth}`);
+      }
+    }
+
     const routes = [
       ['overview', '总览'],
       ['keys', '密钥工作台'],
       ['directory', '免费 API 目录'],
       ['gateway', '统一调用入口'],
+      ['routes', '组合路由'],
       ['usage', '用量与余额'],
       ['settings', '设置与边界']
     ];
@@ -271,6 +428,7 @@ async function main() {
       await page.waitForFunction((expected) => document.title.startsWith(expected), title);
       await page.waitForTimeout(260);
       await page.screenshot({ path: path.join(outDir, `${id}.png`) });
+      await reportLayout(id);
       console.log(`captured ${id}.png`);
     }
 
@@ -282,8 +440,19 @@ async function main() {
     await page.screenshot({ path: path.join(outDir, 'key-form.png') });
     console.log('captured key-form.png');
 
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.modal-backdrop', { state: 'detached' });
+    await page.evaluate(() => { window.location.hash = '#routes'; });
+    await page.waitForFunction(() => document.title.startsWith('组合路由'));
+    await page.getByRole('button', { name: '新增路由' }).click();
+    await page.waitForSelector('.route-modal');
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(outDir, 'route-form.png') });
+    await reportLayout('route-form');
+    console.log('captured route-form.png');
+
     if (errors.length) throw new Error(`界面渲染时出现错误：\n${errors.join('\n')}`);
-    console.log(`UI preview OK: ${routes.length + 1} screenshots rendered in headless Edge from the production build with synthetic demo data.`);
+    console.log(`UI preview OK: ${routes.length + 2} screenshots rendered in headless Edge from the production build with synthetic demo data.`);
   } finally {
     await browser.close();
     await new Promise((resolve) => server.close(resolve));

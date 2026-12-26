@@ -82,7 +82,7 @@ async function testConnectivity({
             Authorization: `Bearer ${normalizedKey}`,
             'Content-Type': 'application/json',
             Accept: 'application/json',
-            'User-Agent': 'TokenDeck/0.1.0'
+            'User-Agent': 'TokenDeck/0.2.0'
           },
           body
         },

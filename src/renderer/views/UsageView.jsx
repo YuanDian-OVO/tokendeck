@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowRight,
   BarChart3,
   CheckCircle2,
   Coins,
+  GitBranch,
   Trash2,
   Wallet
 } from 'lucide-react';
@@ -82,7 +84,7 @@ export default function UsageView({ state, goKeys, showToast }) {
           <p className="eyebrow">USAGE &amp; BALANCE</p>
           <h1>用量与余额</h1>
           <p className="page-desc">
-            看本机网关最近 200 次调用的元数据，以及各把密钥上次向服务商查询到的余额快照。
+            看本机网关最近 200 次调用的元数据，以及各把密钥上次向服务商查询到的余额快照。组合路由请求还会列出实际尝试过的每一段及其结果。
           </p>
         </div>
         <div className="page-actions">
@@ -109,6 +111,7 @@ export default function UsageView({ state, goKeys, showToast }) {
           </p>
           <p className="stat-hint">
             成功 {formatNumber(summary.okCalls)} · 失败 {formatNumber(summary.failedCalls)}
+            {summary.recoveredCalls > 0 ? ` · 切换恢复 ${formatNumber(summary.recoveredCalls)}` : ''}
           </p>
         </article>
         <article className="usage-stat-card">
@@ -242,9 +245,17 @@ export default function UsageView({ state, goKeys, showToast }) {
             <p className="eyebrow">LOCAL CALL LOG</p>
             <h3>网关调用记录</h3>
           </div>
-          <span className="calls-retention">
-            保留 {formatNumber(summary.callsRetained || 0)} / {formatNumber(summary.callsLimit || 200)}
-          </span>
+          <div className="calls-head-meta">
+            {summary.routeCalls > 0 ? (
+              <span className="calls-retention calls-route-summary">
+                <GitBranch size={12} /> 组合路由 {formatNumber(summary.routeCalls)} 次 · 切换后成功{' '}
+                {formatNumber(summary.recoveredCalls || 0)} 次
+              </span>
+            ) : null}
+            <span className="calls-retention">
+              保留 {formatNumber(summary.callsRetained || 0)} / {formatNumber(summary.callsLimit || 200)}
+            </span>
+          </div>
         </header>
         {calls.length === 0 ? (
           <EmptyState
@@ -272,42 +283,103 @@ export default function UsageView({ state, goKeys, showToast }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleCalls.map((call) => (
-                    <tr key={call.id}>
-                      <td className="calls-time" title={formatDateTime(call.at)}>
-                        {formatShortTime(call.at)}
-                      </td>
-                      <td>
-                        <strong>{call.keyLabel || '未匹配到密钥'}</strong>
-                        <small>{call.providerId || '—'}</small>
-                      </td>
-                      <td>
-                        <code className="calls-model">{call.model || '—'}</code>
-                        {call.stream ? <span className="stream-badge">流式</span> : null}
-                      </td>
-                      <td className="calls-tokens">
-                        {call.totalTokens === null || call.totalTokens === undefined ? (
-                          <span className="is-muted">—</span>
-                        ) : (
-                          <>
-                            <strong>{formatNumber(call.totalTokens)}</strong>
-                            <small>
-                              入 {call.promptTokens ?? '—'} / 出 {call.completionTokens ?? '—'}
-                            </small>
-                          </>
-                        )}
-                      </td>
-                      <td>{formatDuration(call.durationMs)}</td>
-                      <td>
-                        <span className={cx('call-result', call.ok ? 'is-ok' : 'is-fail')} title={call.error || ''}>
-                          {call.ok ? '成功' : '失败'}
-                        </span>
-                        {!call.ok && call.httpStatus ? (
-                          <small className="call-http-status">HTTP {call.httpStatus}</small>
+                  {visibleCalls.map((call) => {
+                    const attempts = Array.isArray(call.attempts) ? call.attempts : [];
+                    const routed = Boolean(call.routeName) || attempts.length > 0;
+                    return (
+                      <Fragment key={call.id}>
+                        <tr>
+                          <td className="calls-time" title={formatDateTime(call.at)}>
+                            {formatShortTime(call.at)}
+                          </td>
+                          <td>
+                            <strong>{call.keyLabel || '未匹配到密钥'}</strong>
+                            <small>{call.providerId || '—'}</small>
+                          </td>
+                          <td>
+                            <code className="calls-model">{call.model || '—'}</code>
+                            {call.stream ? <span className="stream-badge">流式</span> : null}
+                            {routed ? (
+                              <span className="stream-badge route-call-badge">
+                                <GitBranch size={10} /> {attempts.length} 次尝试
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="calls-tokens">
+                            {call.totalTokens === null || call.totalTokens === undefined ? (
+                              <span className="is-muted">—</span>
+                            ) : (
+                              <>
+                                <strong>{formatNumber(call.totalTokens)}</strong>
+                                <small>
+                                  入 {call.promptTokens ?? '—'} / 出 {call.completionTokens ?? '—'}
+                                </small>
+                              </>
+                            )}
+                          </td>
+                          <td>{formatDuration(call.durationMs)}</td>
+                          <td>
+                            <span className={cx('call-result', call.ok ? 'is-ok' : 'is-fail')} title={call.error || ''}>
+                              {call.ok ? '成功' : '失败'}
+                            </span>
+                            {!call.ok && call.httpStatus ? (
+                              <small className="call-http-status">HTTP {call.httpStatus}</small>
+                            ) : null}
+                          </td>
+                        </tr>
+                        {attempts.length > 0 ? (
+                          <tr className="call-attempts-row">
+                            <td colSpan={6}>
+                              <div className="call-attempts-panel">
+                                <div className="call-attempts-heading">
+                                  <span>
+                                    <GitBranch size={12} /> 实际尝试顺序
+                                  </span>
+                                  <small>
+                                    {attempts.length > 1
+                                      ? call.ok
+                                        ? `经过 ${attempts.length} 次尝试后成功`
+                                        : `${attempts.length} 次尝试均未成功`
+                                      : '只尝试了第 1 段'}
+                                    {!call.ok && call.error ? ` · ${call.error}` : ''}
+                                  </small>
+                                </div>
+                                <ol className="call-attempt-list">
+                                  {attempts.map((attempt, index) => (
+                                    <li
+                                      className={cx('call-attempt', attempt.ok ? 'is-ok' : 'is-fail')}
+                                      key={`${call.id}:attempt:${index}`}
+                                    >
+                                      <span className="call-attempt-index">{index + 1}</span>
+                                      <span className="call-attempt-state">
+                                        {attempt.ok ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+                                        {attempt.ok ? '成功' : '失败'}
+                                      </span>
+                                      <span className="call-attempt-target">
+                                        <strong>{attempt.keyLabel || '未知密钥'}</strong>
+                                        <small>{attempt.providerId || '未知服务商'}</small>
+                                      </span>
+                                      <code>{attempt.model || '—'}</code>
+                                      <span className="call-attempt-meta">
+                                        {attempt.httpStatus ? `HTTP ${attempt.httpStatus}` : '无 HTTP 状态'}
+                                        {attempt.durationMs === null ? '' : ` · ${formatDuration(attempt.durationMs)}`}
+                                      </span>
+                                      <span className="call-attempt-error" title={attempt.error || ''}>
+                                        {attempt.ok ? '上游已返回成功响应' : attempt.error || '未记录失败原因'}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ol>
+                                <p className="call-attempts-note">
+                                  每一段都使用该段自己的密钥与模型；失败前的上游请求可能已经计费。这里只记录元数据，不含提示词或回复正文。
+                                </p>
+                              </div>
+                            </td>
+                          </tr>
                         ) : null}
-                      </td>
-                    </tr>
-                  ))}
+                      </Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

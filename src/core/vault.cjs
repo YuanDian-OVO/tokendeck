@@ -5,6 +5,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { getProvider } = require('./providers.cjs');
 const {
+  MAX_ROUTES,
+  normalizeRouteName,
+  normalizeRouteSteps,
+  routeAlias
+} = require('./routes.cjs');
+const {
   UserError,
   normalizeBaseUrl,
   normalizeApiKey,
@@ -27,6 +33,7 @@ function defaultState() {
   return {
     version: 1,
     keys: [],
+    routes: [],
     settings: {
       gateway: {
         enabled: true,
@@ -104,6 +111,22 @@ class VaultStore {
       }
       if (typeof record.enabled !== 'boolean') record.enabled = true;
       if (!Array.isArray(record.models)) record.models = [];
+    }
+    if (parsed.routes === undefined) parsed.routes = [];
+    if (!Array.isArray(parsed.routes)) {
+      throw new VaultError('保险库里的路由配置格式不受支持，TokenDeck 没有改写 vault.json。');
+    }
+    for (const route of parsed.routes) {
+      if (
+        !route ||
+        typeof route !== 'object' ||
+        typeof route.id !== 'string' ||
+        typeof route.name !== 'string' ||
+        !Array.isArray(route.steps)
+      ) {
+        throw new VaultError('保险库里有无法识别的路由配置，TokenDeck 没有改写 vault.json。');
+      }
+      if (typeof route.enabled !== 'boolean') route.enabled = true;
     }
     const hadToken = Boolean(gateway.token);
     this._ensureGatewayToken();
@@ -238,6 +261,7 @@ class VaultStore {
     if (this.hasDuplicateSecret({ providerId: provider.id, baseUrl, apiKey })) {
       throw new UserError('这把 API Key 已经登记在同一个服务商与地址下。');
     }
+    this._checkModelsAgainstRoutes(models);
     const now = this._isoNow();
     let envelope;
     try {
@@ -295,6 +319,7 @@ class VaultStore {
 
     let nextModels = record.models;
     if (patch.models !== undefined) nextModels = normalizeModels(patch.models);
+    if (patch.models !== undefined) this._checkModelsAgainstRoutes(nextModels);
 
     let secretChanged = false;
     let nextEnvelope = record.secret;
@@ -391,6 +416,92 @@ class VaultStore {
     record.updatedAt = this._isoNow();
     this._save();
     return clone(record);
+  }
+
+  listRouteRecords() {
+    this._ensureState();
+    return clone(this.state.routes || []);
+  }
+
+  _checkRouteName(name, ignoreId = null) {
+    const wanted = routeAlias(name).toLowerCase();
+    for (const route of this.state.routes || []) {
+      if (route.id !== ignoreId && route.name.toLowerCase() === name.toLowerCase()) {
+        throw new UserError(`路由 “${routeAlias(name)}” 已经存在，请换一个名称。`);
+      }
+    }
+    for (const key of this.state.keys) {
+      for (const model of key.models || []) {
+        if (model.toLowerCase() === wanted) {
+          throw new UserError(`密钥 “${key.label}” 已登记同名模型 “${routeAlias(name)}”，请换一个路由名称。`);
+        }
+      }
+    }
+  }
+
+  _checkModelsAgainstRoutes(models) {
+    const reserved = new Set(
+      (this.state.routes || []).map((route) => routeAlias(route.name).toLowerCase())
+    );
+    for (const model of models || []) {
+      if (reserved.has(String(model).toLowerCase())) {
+        throw new UserError(`模型 “${model}” 与已有路由同名，请改个模型名或先删除同名路由。`);
+      }
+    }
+  }
+
+  addRoute(input = {}) {
+    this._ensureState();
+    if ((this.state.routes || []).length >= MAX_ROUTES) throw new UserError(`最多创建 ${MAX_ROUTES} 条路由。`);
+    const name = normalizeRouteName(input.name);
+    this._checkRouteName(name);
+    const steps = normalizeRouteSteps(input.steps, this.state.keys);
+    const now = this._isoNow();
+    const route = {
+      id: this.idFactory(),
+      name,
+      steps,
+      enabled: input.enabled !== false,
+      createdAt: now,
+      updatedAt: now
+    };
+    this.state.routes.push(route);
+    this._save();
+    return clone(route);
+  }
+
+  updateRoute(id, patch = {}) {
+    this._ensureState();
+    const route = this.state.routes.find((item) => item.id === id);
+    if (!route) throw new UserError('找不到这条路由，它可能已经被删除。');
+    const name = patch.name === undefined ? route.name : normalizeRouteName(patch.name);
+    this._checkRouteName(name, id);
+    const steps = normalizeRouteSteps(patch.steps === undefined ? route.steps : patch.steps, this.state.keys);
+    route.name = name;
+    route.steps = steps;
+    if (patch.enabled !== undefined) route.enabled = Boolean(patch.enabled);
+    route.updatedAt = this._isoNow();
+    this._save();
+    return clone(route);
+  }
+
+  setRouteEnabled(id, enabled) {
+    this._ensureState();
+    const route = this.state.routes.find((item) => item.id === id);
+    if (!route) throw new UserError('找不到这条路由，它可能已经被删除。');
+    route.enabled = Boolean(enabled);
+    route.updatedAt = this._isoNow();
+    this._save();
+    return clone(route);
+  }
+
+  removeRoute(id) {
+    this._ensureState();
+    const index = this.state.routes.findIndex((item) => item.id === id);
+    if (index < 0) throw new UserError('找不到这条路由，它可能已经被删除。');
+    const [removed] = this.state.routes.splice(index, 1);
+    this._save();
+    return removed.id;
   }
 
   getGatewayEnabled() {

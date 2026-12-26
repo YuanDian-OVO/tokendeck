@@ -5,6 +5,7 @@ import {
   BarChart3,
   BookOpen,
   Check,
+  GitBranch,
   KeyRound,
   LayoutDashboard,
   Lock,
@@ -20,6 +21,7 @@ import Overview from './views/Overview.jsx';
 import KeysView from './views/KeysView.jsx';
 import DirectoryView from './views/DirectoryView.jsx';
 import GatewayView from './views/GatewayView.jsx';
+import RoutesView from './views/RoutesView.jsx';
 import UsageView from './views/UsageView.jsx';
 import SettingsView from './views/SettingsView.jsx';
 import { CHECK_LABELS, cx, unwrapResult } from './lib.js';
@@ -29,6 +31,7 @@ const NAV_ITEMS = [
   { id: 'keys', label: '密钥工作台', icon: KeyRound },
   { id: 'directory', label: '免费 API 目录', icon: BookOpen },
   { id: 'gateway', label: '统一调用入口', icon: Server },
+  { id: 'routes', label: '组合路由', icon: GitBranch },
   { id: 'usage', label: '用量与余额', icon: BarChart3 },
   { id: 'settings', label: '设置与边界', icon: Settings }
 ];
@@ -396,7 +399,16 @@ export default function App() {
                 showToast={showToast}
               />
             )}
-            {route === 'gateway' && <GatewayView state={state} showToast={showToast} />}
+            {route === 'gateway' && (
+              <GatewayView state={state} showToast={showToast} goRoutes={() => go('routes')} />
+            )}
+            {route === 'routes' && (
+              <RoutesView
+                state={state}
+                showToast={showToast}
+                goKeys={() => go('keys')}
+              />
+            )}
             {route === 'usage' && (
               <UsageView state={state} goKeys={() => go('keys')} showToast={showToast} />
             )}

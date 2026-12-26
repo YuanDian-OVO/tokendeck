@@ -224,7 +224,7 @@ async function queryQuota({
         headers: {
           Authorization: `Bearer ${normalizedKey}`,
           Accept: 'application/json',
-          'User-Agent': 'TokenDeck/0.1.0'
+            'User-Agent': 'TokenDeck/0.2.0'
         }
       },
       { timeoutMs, fetchImpl }

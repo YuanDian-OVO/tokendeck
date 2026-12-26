@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
   Copy,
+  GitBranch,
   KeyRound,
   Lock,
   Power,
@@ -55,7 +57,7 @@ function buildExample(endpoint, tab) {
   ].join('\n');
 }
 
-export default function GatewayView({ state, showToast }) {
+export default function GatewayView({ state, showToast, goRoutes }) {
   const { gateway, keys } = state;
   const [portInput, setPortInput] = useState(String(gateway.configuredPort));
   const [busyAction, setBusyAction] = useState(null);
@@ -348,7 +350,7 @@ export default function GatewayView({ state, showToast }) {
             <li>
               <span className="endpoint-method get">GET</span>
               <code>/v1/models</code>
-              <span>已启用密钥的模型并集</span>
+              <span>已启用的直连模型与组合路由别名</span>
             </li>
             <li>
               <span className="endpoint-method post">POST</span>
@@ -357,8 +359,12 @@ export default function GatewayView({ state, showToast }) {
             </li>
           </ul>
           <p className="gateway-panel-copy">
-            按请求里的 <code>model</code> 找到第一把启用且包含该模型的密钥；失败不会自动切换下一把。
+            普通模型名会匹配第一把启用且包含该模型的密钥，失败不会自动换 Key。只有显式使用{' '}
+            <code>combo:名称</code> 时，才按组合路由中配置的密钥和模型顺序尝试，并在失败时切换下一段。
           </p>
+          <button type="button" className="text-button gateway-routes-link" onClick={goRoutes}>
+            <GitBranch size={14} /> 配置组合路由 <ArrowRight size={14} />
+          </button>
         </section>
       </div>
 
@@ -401,7 +407,8 @@ export default function GatewayView({ state, showToast }) {
           </pre>
         </div>
         <p className="code-examples-foot">
-          把示例里的令牌换成你刚复制的网关令牌，再确认目标模型已写在其中一把启用密钥的模型列表里。model 是必填的，不填不会替你猜。
+          把示例里的令牌换成你刚复制的网关令牌。model 通常填已登记的模型 ID；需要按顺序自动故障转移时，改填组合路由页给出的{' '}
+          <code>combo:名称</code>。model 是必填的，不填不会替你猜。
         </p>
       </section>
 
@@ -411,7 +418,8 @@ export default function GatewayView({ state, showToast }) {
           <strong>它不做什么</strong>
         </div>
         <ul>
-          <li>不自动重试、不自动切换下一把密钥，也不做多 Key 池负载均衡。</li>
+          <li>只有显式使用 combo: 路由才按顺序做故障转移；不是多 Key 池负载均衡，也不会在普通模型名下自动换 Key 或对同一段自动重试。</li>
+          <li>只在尚未向客户端提交正文前切换；一旦已输出正文，后续流中断不会重放请求。</li>
           <li>没有 CORS 公共 API，不暴露局域网或公网，也不保存请求与响应正文。</li>
           <li>不管理上游计费；调用记录只是本机对经过网关的请求做的本地统计。</li>
         </ul>

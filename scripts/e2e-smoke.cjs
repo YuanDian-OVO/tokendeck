@@ -2,15 +2,17 @@
 
 /**
  * Real Electron smoke test: isolated workspace profile, real safeStorage/DPAPI,
- * real IPC and a real loopback gateway. It never contacts a provider because
- * the synthetic key is only checked locally and the gateway model list does
- * not require an upstream request.
+ * real IPC and a real loopback gateway. It never contacts a provider: the
+ * gateway talks to a loopback mock upstream that rejects the primary model
+ * with a simulated 429 and accepts the backup model.
  *
  * Coverage includes the key lifecycle, clipboard copy, gateway bearer auth,
- * and a full process close + relaunch against the same profile.
+ * a combo route created through the UI with real failover and attempt
+ * metadata, and a full process close + relaunch against the same profile.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 const { _electron: electron } = require('playwright-core');
 const electronPath = require('electron');
@@ -20,6 +22,60 @@ const profileDir = path.join(root, '.tmp', 'e2e-profile');
 const packagedExe = process.env.TOKENDECK_E2E_EXE && path.resolve(process.env.TOKENDECK_E2E_EXE);
 const secret = 'sk-e2e-dpapi-0123456789abcdef';
 const keyLabel = 'E2E 临时密钥';
+const primaryModel = 'e2e-model';
+const backupModel = 'e2e-backup-model';
+const routeName = 'daily';
+
+function startMockUpstream() {
+  const requests = [];
+  const server = http.createServer((request, response) => {
+    if (request.method !== 'POST' || request.url !== '/v1/chat/completions') {
+      response.writeHead(404, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: 'not found' } }));
+      return;
+    }
+    const chunks = [];
+    request.on('data', (chunk) => chunks.push(chunk));
+    request.on('end', () => {
+      let body = {};
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      } catch {
+        response.writeHead(400, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: 'invalid json' } }));
+        return;
+      }
+      requests.push({ model: body.model, authorization: request.headers.authorization || '' });
+      if (body.model === primaryModel) {
+        response.writeHead(429, { 'Content-Type': 'application/json' });
+        response.end(
+          JSON.stringify({ error: { message: 'simulated primary rate limit', type: 'rate_limit_error' } })
+        );
+        return;
+      }
+      if (body.model === backupModel) {
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            id: 'chatcmpl-e2e',
+            object: 'chat.completion',
+            created: Math.floor(Date.now() / 1000),
+            model: backupModel,
+            choices: [{ index: 0, message: { role: 'assistant', content: 'fallback ok' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 }
+          })
+        );
+        return;
+      }
+      response.writeHead(400, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: 'unexpected model' } }));
+    });
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve({ server, requests }));
+  });
+}
 
 function launchApp(env) {
   const launchArgs = ['--no-sandbox', `--user-data-dir=${profileDir}`];
@@ -59,12 +115,16 @@ async function main() {
   delete env.ELECTRON_RUN_AS_NODE;
 
   let electronApp = null;
+  let mockUpstream = null;
   let originalClipboard = null;
   let clipboardRestored = false;
   let success = false;
   const pageErrors = [];
 
   try {
+    const started = await startMockUpstream();
+    mockUpstream = started.server;
+    const mockBase = `http://127.0.0.1:${mockUpstream.address().port}/v1`;
     electronApp = await launchApp(env);
     const firstPid = electronApp.process().pid;
     let page = await electronApp.firstWindow({ timeout: 30000 });
@@ -88,9 +148,9 @@ async function main() {
     await page.waitForSelector('.key-modal');
     await page.locator('.key-modal select').selectOption('custom');
     await page.locator('.key-modal input[type="text"]').fill(keyLabel);
-    await page.locator('.key-modal input[type="url"]').fill('https://example.invalid/v1');
+    await page.locator('.key-modal input[type="url"]').fill(mockBase);
     await page.locator('.key-modal .secret-field input').fill(secret);
-    await page.locator('.key-modal textarea').fill('e2e-model');
+    await page.locator('.key-modal textarea').fill(`${primaryModel}\n${backupModel}`);
     await page.locator('.key-modal').getByRole('button', { name: /加密保存/ }).click();
     await page.waitForSelector('.key-modal', { state: 'detached', timeout: 15000 });
 
@@ -102,7 +162,7 @@ async function main() {
     assert.equal(afterAdd.keys.length, 1);
     assert.equal(afterAdd.keys[0].label, keyLabel);
     assert.equal(afterAdd.keys[0].unreadable, false);
-    assert.equal(afterAdd.keys[0].models[0], 'e2e-model');
+    assert.deepEqual(afterAdd.keys[0].models, [primaryModel, backupModel]);
     assert.ok(!JSON.stringify(afterAdd).includes(secret), 'renderer state must never contain the plaintext key');
 
     const vaultPath = path.join(profileDir, 'vault.json');
@@ -147,9 +207,89 @@ async function main() {
     assert.equal(models.status, 200);
     const modelsJson = await models.json();
     assert.ok(
-      Array.isArray(modelsJson.data) && modelsJson.data.some((item) => item.id === 'e2e-model'),
-      'the gateway should expose the enabled key model'
+      Array.isArray(modelsJson.data) && modelsJson.data.some((item) => item.id === primaryModel),
+      'the gateway should expose the enabled key models'
     );
+    assert.ok(modelsJson.data.some((item) => item.id === backupModel));
+
+    // 4b) Create an ordered combo route through the real route form. The key
+    // has two models; the UI should start with the first and add the unused
+    // second model as the backup step. Then call combo:daily through the real
+    // gateway and check the actual 429 -> backup switch and attempt metadata.
+    await page.locator('nav[aria-label="主导航"]').getByRole('button', { name: /组合路由/ }).click();
+    await page.waitForFunction(() => document.title.includes('组合路由'));
+    await page.getByRole('button', { name: '新增路由' }).click();
+    await page.waitForSelector('.route-modal');
+    await page.locator('.route-modal input[type="text"]').fill(routeName);
+    await page.getByRole('button', { name: '添加线路' }).click();
+    const secondStep = page.locator('.route-editor-step').nth(1);
+    assert.equal(await secondStep.locator('select[aria-label="第 2 段模型"]').inputValue(), backupModel);
+    assert.equal(
+      await page.locator('.route-editor-step').nth(0).locator('select[aria-label="第 1 段模型"]').inputValue(),
+      primaryModel
+    );
+    await page.getByRole('button', { name: '创建路由' }).click();
+    await page.waitForSelector('.route-modal', { state: 'detached', timeout: 15000 });
+    await page.waitForSelector('.route-card');
+    const routedState = await page.evaluate(() => window.tokenDeck.getState());
+    assert.equal(routedState.routes.length, 1);
+    assert.equal(routedState.routes[0].name, routeName);
+    assert.equal(routedState.routes[0].enabled, true);
+    assert.deepEqual(
+      routedState.routes[0].steps.map((step) => step.model),
+      [primaryModel, backupModel],
+      'the first model must be primary and the second model the backup'
+    );
+
+    const modelsWithRoute = await fetch(`${base}/v1/models`, {
+      headers: { Authorization: `Bearer ${gatewayToken}` }
+    });
+    assert.equal(modelsWithRoute.status, 200);
+    const modelsWithRouteJson = await modelsWithRoute.json();
+    assert.ok(
+      modelsWithRouteJson.data.some((item) => item.id === `combo:${routeName}`),
+      'the gateway model list should expose the enabled combo alias'
+    );
+
+    const requestsBeforeRouteCall = started.requests.length;
+    const routedResponse = await fetch(`${base}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${gatewayToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: `combo:${routeName}`, messages: [{ role: 'user', content: 'hi' }] })
+    });
+    assert.equal(routedResponse.status, 200, 'combo:daily should recover through the backup model');
+    const routedJson = await routedResponse.json();
+    assert.equal(routedJson.choices[0].message.content, 'fallback ok');
+    const failoverRequests = started.requests.slice(requestsBeforeRouteCall);
+    assert.deepEqual(
+      failoverRequests.map((item) => item.model),
+      [primaryModel, backupModel],
+      'gateway should try the primary then the backup exactly once'
+    );
+    assert.ok(failoverRequests.every((item) => item.authorization === `Bearer ${secret}`));
+    assert.ok(failoverRequests.every((item) => !item.authorization.includes(gatewayToken)));
+
+    let routeAfterFailover = null;
+    let usageAfterFailover = null;
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      routeAfterFailover = await page.evaluate(() => window.tokenDeck.getState());
+      usageAfterFailover = routeAfterFailover.usage.calls[0];
+      if (usageAfterFailover && usageAfterFailover.routeName === routeName) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(usageAfterFailover.model, `combo:${routeName}`);
+    assert.equal(usageAfterFailover.ok, true);
+    assert.equal(usageAfterFailover.routeName, routeName);
+    assert.deepEqual(
+      usageAfterFailover.attempts.map((attempt) => [attempt.model, attempt.ok, attempt.httpStatus]),
+      [
+        [primaryModel, false, 429],
+        [backupModel, true, 200]
+      ]
+    );
+    assert.equal(usageAfterFailover.totalTokens, 10);
+    assert.equal(routeAfterFailover.usage.summary.routeCalls, 1);
+    assert.equal(routeAfterFailover.usage.summary.recoveredCalls, 1);
 
     // Restore the user's clipboard before closing the first app instance.
     await electronApp.evaluate(({ clipboard }, text) => clipboard.writeText(text), originalClipboard);
@@ -178,8 +318,14 @@ async function main() {
     assert.equal(restarted.keys[0].label, keyLabel);
     assert.equal(restarted.keys[0].unreadable, false, 'DPAPI must decrypt the persisted key after restart');
     assert.equal(restarted.keys[0].enabled, true);
-    assert.deepEqual(restarted.keys[0].models, ['e2e-model']);
+    assert.deepEqual(restarted.keys[0].models, [primaryModel, backupModel]);
     assert.equal(restarted.gateway.running, true, 'the loopback gateway should start again after relaunch');
+    assert.equal(restarted.routes.length, 1, 'the combo route should persist across restart');
+    assert.equal(restarted.routes[0].name, routeName);
+    assert.deepEqual(
+      restarted.routes[0].steps.map((step) => step.model),
+      [primaryModel, backupModel]
+    );
 
     const modelsAfterRestart = await fetch(`${base}/v1/models`, {
       headers: { Authorization: `Bearer ${gatewayToken}` }
@@ -187,9 +333,10 @@ async function main() {
     assert.equal(modelsAfterRestart.status, 200, 'the persisted gateway token should still work after restart');
     const restartedModels = await modelsAfterRestart.json();
     assert.ok(
-      Array.isArray(restartedModels.data) && restartedModels.data.some((item) => item.id === 'e2e-model'),
+      Array.isArray(restartedModels.data) && restartedModels.data.some((item) => item.id === primaryModel),
       'the restarted gateway should list the persisted model'
     );
+    assert.ok(restartedModels.data.some((item) => item.id === `combo:${routeName}`));
 
     await page.locator('nav[aria-label="主导航"]').getByRole('button', { name: /密钥工作台/ }).click();
     await page.waitForSelector('.key-card');
@@ -205,13 +352,16 @@ async function main() {
       (expected) => !document.body.innerText.includes(expected),
       secret
     );
+    await page.locator('nav[aria-label="主导航"]').getByRole('button', { name: /组合路由/ }).click();
+    await page.waitForSelector('.route-card');
+    await page.waitForFunction((alias) => document.body.innerText.includes(alias), `combo:${routeName}`);
 
     // 6) The real UI reported no uncaught page errors in either process.
     assert.deepEqual(pageErrors, [], `renderer errors: ${pageErrors.join('; ')}`);
 
     success = true;
     console.log(
-      `TokenDeck E2E passed${packagedExe ? ' (packaged app)' : ''}: Electron window -> UI add key -> dpapi-v1 vault -> reveal/hide -> clipboard copy -> loopback gateway bearer auth/models -> full restart persisted key/DPAPI/gateway token.`
+      `TokenDeck E2E passed${packagedExe ? ' (packaged app)' : ''}: Electron window -> UI add key -> dpapi-v1 vault -> reveal/hide -> clipboard copy -> UI create combo route -> real 429-to-backup failover and attempt metadata -> full restart persisted key/route/DPAPI/gateway token.`
     );
   } finally {
     if (electronApp) {
@@ -224,6 +374,10 @@ async function main() {
         }
       }
       await electronApp.close().catch(() => {});
+    }
+    if (mockUpstream) {
+      mockUpstream.closeAllConnections?.();
+      await new Promise((resolve) => mockUpstream.close(resolve));
     }
     // Keep the profile after a failure for debugging; remove it on success.
     if (success) {

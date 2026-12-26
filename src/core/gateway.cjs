@@ -5,11 +5,19 @@ const crypto = require('node:crypto');
 const { normalizeApiKey, safeSnippet, redactSecret } = require('./security.cjs');
 const { buildChatUrl } = require('./connectivity.cjs');
 const { HttpTransportError } = require('./http.cjs');
+const {
+  ROUTE_PREFIX,
+  routeAlias,
+  findRoute,
+  routeCandidates,
+  isFailoverStatus
+} = require('./routes.cjs');
 
 const GATEWAY_HOST = '127.0.0.1';
 const GATEWAY_MAX_BODY_BYTES = 1024 * 1024;
 const GATEWAY_HEADER_TIMEOUT_MS = 180000;
-const GATEWAY_VERSION = '0.1.0';
+const GATEWAY_VERSION = '0.2.0';
+const GATEWAY_FAILOVER_COOLDOWN_MS = 30000;
 
 class GatewayHttpError extends Error {
   constructor(status, message, code = null) {
@@ -120,6 +128,139 @@ function collectStreamUsage(streamState, decodedChunk) {
   }
 }
 
+function extractUpstreamErrorMessage(value) {
+  if (!value || typeof value !== 'object') return '';
+  const error = value.error;
+  if (typeof error === 'string') return error.trim();
+  if (error && typeof error === 'object') {
+    if (typeof error.message === 'string' && error.message.trim()) return error.message.trim();
+    if (typeof error.code === 'string' && error.code.trim()) return error.code.trim();
+    return '上游返回了错误。';
+  }
+  if (typeof value.message === 'string' && value.message.trim()) return value.message.trim();
+  return '';
+}
+
+function streamDeltaHasOutput(delta) {
+  if (!delta || typeof delta !== 'object') return false;
+  const keys = [
+    'content',
+    'reasoning_content',
+    'reasoning',
+    'tool_calls',
+    'function_call',
+    'audio',
+    'refusal'
+  ];
+  for (const key of keys) {
+    const value = delta[key];
+    if (typeof value === 'string') {
+      if (value.length > 0) return true;
+    } else if (Array.isArray(value)) {
+      if (value.length > 0) return true;
+    } else if (value && typeof value === 'object') {
+      if (Object.keys(value).length > 0) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Decide whether a parsed chat.completion.chunk can be committed downstream.
+ * Role-only and usage-only chunks are deliberately not enough: a provider can
+ * still return an error event before it sends any useful output.
+ */
+function inspectChatChunk(payload) {
+  const error = extractUpstreamErrorMessage(payload);
+  if (error) return { type: 'error', message: error };
+  if (!Array.isArray(payload.choices)) return null;
+  for (const choice of payload.choices) {
+    if (!choice || typeof choice !== 'object') continue;
+    if (choice.finish_reason !== undefined && choice.finish_reason !== null) {
+      return { type: 'commit' };
+    }
+    if (typeof choice.text === 'string' && choice.text.length > 0) {
+      return { type: 'commit' };
+    }
+    if (streamDeltaHasOutput(choice.delta) || streamDeltaHasOutput(choice.message)) {
+      return { type: 'commit' };
+    }
+  }
+  return null;
+}
+
+function createStreamProbe() {
+  return { buffer: '', dataLines: [], eventName: '' };
+}
+
+function flushStreamProbeEvent(state, signals) {
+  const data = state.dataLines.join('\n');
+  const eventName = state.eventName;
+  state.dataLines = [];
+  state.eventName = '';
+  if (eventName === 'error') {
+    let message = '';
+    try {
+      message = extractUpstreamErrorMessage(JSON.parse(data));
+    } catch {
+      message = '';
+    }
+    signals.push({
+      type: 'error',
+      message: message || safeSnippet(data || '上游流返回了 error 事件。', '')
+    });
+    return;
+  }
+  if (!data) return;
+  const trimmed = data.trim();
+  if (trimmed === '[DONE]') {
+    signals.push({ type: 'commit' });
+    return;
+  }
+  try {
+    const signal = inspectChatChunk(JSON.parse(trimmed));
+    if (signal) signals.push(signal);
+  } catch {
+    // Keep-alive comments and non-JSON data are not commit signals.
+  }
+}
+
+/**
+ * Parse incremental SSE text (or a whole-body JSON response) and return every
+ * commit/error signal in order. Signals do not modify the bytes being relayed.
+ */
+function feedStreamProbe(state, text, options = {}) {
+  const signals = [];
+  state.buffer += text || '';
+  const lines = state.buffer.split(/\r?\n/);
+  state.buffer = lines.pop() || '';
+  const handleLine = (line) => {
+    if (line === '') {
+      flushStreamProbeEvent(state, signals);
+      return;
+    }
+    if (line.startsWith(':')) return;
+    if (line.startsWith('event:')) {
+      state.eventName = line.slice(6).trim();
+      return;
+    }
+    if (line.startsWith('data:')) {
+      let value = line.slice(5);
+      if (value.startsWith(' ')) value = value.slice(1);
+      state.dataLines.push(value);
+    }
+  };
+  for (const line of lines) handleLine(line);
+  if (options.final) {
+    if (state.buffer) {
+      handleLine(state.buffer);
+      state.buffer = '';
+    }
+    if (state.dataLines.length || state.eventName) flushStreamProbeEvent(state, signals);
+  }
+  return signals;
+}
+
 function classifyStartError(error, port) {
   if (error && error.code === 'EADDRINUSE') {
     return `端口 ${port} 已被占用。请先关闭占用它的应用，或在设置里更换端口。`;
@@ -132,9 +273,9 @@ function classifyStartError(error, port) {
 
 /**
  * Local OpenAI-compatible gateway. It binds only to 127.0.0.1 and requires a
- * TokenDeck bearer token (stored encrypted by the vault). It deliberately does
- * not implement automatic key rotation between upstreams: one request maps to
- * the first enabled, matching key record.
+ * TokenDeck bearer token (stored encrypted by the vault). A direct model name
+ * still maps to the first enabled matching key. A `combo:<name>` alias follows
+ * an explicit user-configured route and may fail over before committing output.
  */
 class GatewayServer {
   constructor({ vault, usage, fetchImpl = globalThis.fetch, now = () => Date.now() }) {
@@ -145,6 +286,7 @@ class GatewayServer {
     this.server = null;
     this.port = null;
     this._sockets = new Set();
+    this._cooldowns = new Map();
   }
 
   status() {
@@ -332,6 +474,15 @@ class GatewayServer {
         data.push({ id: model, object: 'model', created: 0, owned_by: record.providerId });
       }
     }
+    const keyRecords = this.vault.listKeyRecords();
+    for (const route of this.vault.listRouteRecords()) {
+      if (route.enabled === false) continue;
+      if (!routeCandidates(route, keyRecords).length) continue;
+      const id = routeAlias(route.name);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      data.push({ id, object: 'model', created: 0, owned_by: 'tokendeck-route' });
+    }
     writeJson(res, 200, { object: 'list', data });
   }
 
@@ -383,6 +534,33 @@ class GatewayServer {
     }
 
     const model = body.model.trim();
+    const allRoutes = this.vault.listRouteRecords();
+    const route = findRoute(allRoutes, model);
+    if (route) {
+      if (route.enabled === false) {
+        writeError(res, 404, `模型组合 “${route.name}” 已停用。请启用它，或改用其他模型。`, 'invalid_request_error', 'route_disabled');
+        return;
+      }
+      const candidates = routeCandidates(route, this.vault.listKeyRecords());
+      if (!candidates.length) {
+        writeError(
+          res,
+          503,
+          `模型组合 “${route.name}” 没有可用候选。请检查组合中的密钥和模型是否仍存在、密钥是否已启用。`,
+          'gateway_error',
+          'route_no_candidates'
+        );
+        return;
+      }
+      await this._handleRoutedChat(req, res, {
+        body,
+        model: routeAlias(route.name),
+        route,
+        candidates,
+        startedAt
+      });
+      return;
+    }
     const record = this._candidateForModel(model);
     if (!record) {
       writeError(
@@ -409,7 +587,7 @@ class GatewayServer {
       Authorization: `Bearer ${secret}`,
       'Content-Type': 'application/json',
       Accept: stream ? 'text/event-stream' : 'application/json',
-      'User-Agent': 'TokenDeck/0.1.0',
+      'User-Agent': 'TokenDeck/0.2.0',
       'X-Title': 'TokenDeck'
     };
     const upstreamBody = JSON.stringify(body);
@@ -605,12 +783,650 @@ class GatewayServer {
       res.removeListener('close', noteClientClose);
     }
   }
+
+  _candidateCooldownKey(candidate) {
+    return `${candidate.keyId}\n${candidate.model}`;
+  }
+
+  _isCoolingCandidate(candidate) {
+    const key = this._candidateCooldownKey(candidate);
+    const until = this._cooldowns.get(key);
+    if (!until) return false;
+    if (this.now() >= until) {
+      this._cooldowns.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  _coolDownCandidate(candidate) {
+    this._cooldowns.set(
+      this._candidateCooldownKey(candidate),
+      this.now() + GATEWAY_FAILOVER_COOLDOWN_MS
+    );
+    if (this._cooldowns.size > 128) {
+      for (const [key, until] of this._cooldowns) {
+        if (until <= this.now()) this._cooldowns.delete(key);
+      }
+      while (this._cooldowns.size > 128) {
+        this._cooldowns.delete(this._cooldowns.keys().next().value);
+      }
+    }
+  }
+
+  _clearCandidateCooldown(candidate) {
+    this._cooldowns.delete(this._candidateCooldownKey(candidate));
+  }
+
+  _orderedRouteCandidates(candidates) {
+    const fresh = [];
+    const cooling = [];
+    for (const candidate of candidates) {
+      if (this._isCoolingCandidate(candidate)) cooling.push(candidate);
+      else fresh.push(candidate);
+    }
+    // If every candidate is cooling down, keep the configured order and retry
+    // anyway. A cooldown only lowers priority; it never makes a route unusable.
+    return fresh.concat(cooling);
+  }
+
+  /**
+   * Explicitly configured route: try candidates in order. Fail over only when
+   * the previous candidate failed before anything was committed downstream.
+   * The client sees one usage record with the whole attempt trail.
+   */
+  async _handleRoutedChat(req, res, { body, model, route, candidates, startedAt }) {
+    const stream = body.stream === true;
+    const ordered = this._orderedRouteCandidates(candidates);
+    const attempts = [];
+    let lastCandidate = null;
+    let lastFailure = null;
+    let recorded = false;
+    let clientClosed = false;
+    const onClientClose = () => {
+      if (!res.writableEnded) clientClosed = true;
+    };
+    res.on('close', onClientClose);
+
+    const pushAttempt = (candidate, attemptStarted, fields) => {
+      const attempt = {
+        keyId: candidate.keyId,
+        keyLabel: candidate.keyLabel,
+        providerId: candidate.providerId,
+        model: candidate.model,
+        ok: fields.ok === true,
+        httpStatus: fields.httpStatus === undefined ? null : fields.httpStatus,
+        durationMs: Math.max(0, Math.round(this.now() - attemptStarted)),
+        error: fields.error || null
+      };
+      attempts.push(attempt);
+      return attempt;
+    };
+
+    const finish = (entry) => {
+      if (recorded) return;
+      recorded = true;
+      const endingKey = lastCandidate || ordered[0];
+      try {
+        this.usage.record({
+          keyId: entry.keyId || (endingKey ? endingKey.keyId : null),
+          keyLabel: endingKey ? endingKey.keyLabel : '',
+          providerId: endingKey ? endingKey.providerId : null,
+          model,
+          routeName: route.name,
+          endpoint: 'chat.completions',
+          stream,
+          durationMs: Math.max(0, this.now() - startedAt),
+          attempts: attempts.map((attempt) => ({ ...attempt })),
+          ok: entry.ok === true,
+          httpStatus: entry.httpStatus === undefined ? null : entry.httpStatus,
+          error: entry.error || null,
+          promptTokens: entry.promptTokens === undefined ? null : entry.promptTokens,
+          completionTokens: entry.completionTokens === undefined ? null : entry.completionTokens,
+          totalTokens: entry.totalTokens === undefined ? null : entry.totalTokens
+        });
+      } catch {
+        // Usage history is best-effort; it must never break the user's call.
+      }
+    };
+
+    try {
+      for (let index = 0; index < ordered.length; index += 1) {
+        if (clientClosed || res.destroyed) break;
+        const candidate = ordered[index];
+        lastCandidate = candidate;
+        const attemptStarted = this.now();
+        let secret;
+        try {
+          secret = normalizeApiKey(this.vault.getKeySecret(candidate.keyId));
+        } catch {
+          const message = '无法解密所选密钥。请在密钥工作台重新保存它或检查 Windows 账户。';
+          pushAttempt(candidate, attemptStarted, {
+            ok: false,
+            httpStatus: null,
+            error: message
+          });
+          lastFailure = { kind: 'key_unreadable', message };
+          this._coolDownCandidate(candidate);
+          continue;
+        }
+
+        const upstreamUrl = buildChatUrl(candidate.baseUrl);
+        const upstreamHeaders = {
+          Authorization: `Bearer ${secret}`,
+          'Content-Type': 'application/json',
+          Accept: stream ? 'text/event-stream' : 'application/json',
+        'User-Agent': 'TokenDeck/0.2.0',
+          'X-Title': 'TokenDeck'
+        };
+        const upstreamBody = JSON.stringify({ ...body, model: candidate.model });
+        const controller = new AbortController();
+        let timedOut = false;
+        const timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, GATEWAY_HEADER_TIMEOUT_MS);
+        const abortForAttempt = () => {
+          if (!res.writableEnded) {
+            clientClosed = true;
+            controller.abort();
+          }
+        };
+        res.on('close', abortForAttempt);
+
+        let upstream;
+        try {
+          upstream = await this.fetchImpl(upstreamUrl, {
+            method: 'POST',
+            headers: upstreamHeaders,
+            body: upstreamBody,
+            signal: controller.signal
+          });
+        } catch (error) {
+          clearTimeout(timer);
+          res.removeListener('close', abortForAttempt);
+          if (clientClosed && !timedOut) {
+            const message = '客户端在等待上游响应时断开了连接。';
+            pushAttempt(candidate, attemptStarted, {
+              ok: false,
+              httpStatus: null,
+              error: message
+            });
+            lastFailure = { kind: 'client_aborted', message };
+            break;
+          }
+          const detail =
+            error && error.name === 'AbortError'
+              ? timedOut
+                ? '上游在 180 秒内没有返回响应头，已超时。'
+                : '上游请求被中断。'
+              : error instanceof HttpTransportError
+                ? error.message
+                : '无法建立到上游的连接。';
+          const message = safeSnippet(detail, secret);
+          pushAttempt(candidate, attemptStarted, {
+            ok: false,
+            httpStatus: null,
+            error: message
+          });
+          lastFailure = { kind: 'unreachable', message };
+          this._coolDownCandidate(candidate);
+          continue;
+        }
+        clearTimeout(timer);
+        res.removeListener('close', abortForAttempt);
+
+        if (clientClosed || res.destroyed) {
+          try {
+            await upstream.body?.cancel?.();
+          } catch {
+            // The client is gone; there is no longer anyone to reply to.
+          }
+          const message = '客户端在等待上游响应时断开了连接。';
+          pushAttempt(candidate, attemptStarted, {
+            ok: false,
+            httpStatus: upstream.status,
+            error: message
+          });
+          lastFailure = { kind: 'client_aborted', message };
+          break;
+        }
+
+        if (!upstream.ok) {
+          let text = '';
+          try {
+            text = await upstream.text();
+          } catch {
+            text = '';
+          }
+          const contentType =
+            upstream.headers && upstream.headers.get ? upstream.headers.get('content-type') : '';
+          const finalText =
+            text ||
+            JSON.stringify(
+              openAiErrorBody('上游返回了错误状态。', 'gateway_error', 'upstream_error')
+            );
+          const isJson =
+            /json/i.test(contentType || '') ||
+            (() => {
+              try {
+                JSON.parse(text);
+                return true;
+              } catch {
+                return false;
+              }
+            })();
+          let json = null;
+          try {
+            json = JSON.parse(text);
+          } catch {
+            json = null;
+          }
+          const message =
+            (json && json.error && typeof json.error === 'object'
+              ? json.error.message || ''
+              : json && typeof json.error === 'string'
+                ? json.error
+                : '') || '';
+          const attemptMessage = safeSnippet(
+            String(message || finalText || `HTTP ${upstream.status}`),
+            secret
+          );
+          pushAttempt(candidate, attemptStarted, {
+            ok: false,
+            httpStatus: upstream.status,
+            error: attemptMessage
+          });
+          lastFailure = {
+            kind: 'http',
+            status: upstream.status,
+            finalText,
+            contentType,
+            isJson,
+            message: attemptMessage
+          };
+          if (isFailoverStatus(upstream.status)) {
+            this._coolDownCandidate(candidate);
+            if (index + 1 < ordered.length && !clientClosed) continue;
+          }
+          break;
+        }
+
+        if (!stream) {
+          let text;
+          try {
+            text = await upstream.text();
+          } catch {
+            const message = '读取上游响应失败。';
+            pushAttempt(candidate, attemptStarted, {
+              ok: false,
+              httpStatus: upstream.status,
+              error: message
+            });
+            lastFailure = { kind: 'unreachable', message };
+            this._coolDownCandidate(candidate);
+            continue;
+          }
+          let json = null;
+          try {
+            json = JSON.parse(text);
+          } catch {
+            json = null;
+          }
+          if (json && typeof json === 'object' && !Array.isArray(json)) {
+            const errorMessage = extractUpstreamErrorMessage(json);
+            if (errorMessage && !Array.isArray(json.choices)) {
+              const message = safeSnippet(errorMessage, secret);
+              pushAttempt(candidate, attemptStarted, {
+                ok: false,
+                httpStatus: upstream.status,
+                error: message
+              });
+              lastFailure = { kind: 'payload', message };
+              this._coolDownCandidate(candidate);
+              continue;
+            }
+          }
+          const usage =
+            extractUsage(json) || {
+              promptTokens: null,
+              completionTokens: null,
+              totalTokens: null
+            };
+          this._clearCandidateCooldown(candidate);
+          pushAttempt(candidate, attemptStarted, {
+            ok: true,
+            httpStatus: upstream.status
+          });
+          finish({
+            ok: true,
+            httpStatus: upstream.status,
+            ...usage
+          });
+          if (!clientClosed && !res.writableEnded && !res.headersSent) {
+            const contentType =
+              upstream.headers && upstream.headers.get
+                ? upstream.headers.get('content-type')
+                : '';
+            res.writeHead(upstream.status, {
+              'Content-Type': contentType || 'application/json; charset=utf-8',
+              'Content-Length': Buffer.byteLength(text),
+              'Cache-Control': 'no-store'
+            });
+            res.end(text);
+          }
+          return;
+        }
+
+        const relay = await this._relayRoutedStream(upstream, res, {
+          secret,
+          onClientAbort: () => controller.abort()
+        });
+        if (relay.precommitFailure) {
+          const message = safeSnippet(relay.precommitFailure, secret);
+          pushAttempt(candidate, attemptStarted, {
+            ok: false,
+            httpStatus: upstream.status,
+            error: message
+          });
+          lastFailure = { kind: 'stream_precommit', message };
+          this._coolDownCandidate(candidate);
+          continue;
+        }
+        const tokens = {
+          promptTokens: relay.promptTokens,
+          completionTokens: relay.completionTokens,
+          totalTokens: relay.totalTokens
+        };
+        if (relay.ok) {
+          this._clearCandidateCooldown(candidate);
+        } else if (!relay.abortedByClient) {
+          this._coolDownCandidate(candidate);
+        }
+        pushAttempt(candidate, attemptStarted, {
+          ok: relay.ok,
+          httpStatus: upstream.status,
+          error: relay.ok ? null : relay.error
+        });
+        finish({
+          ok: relay.ok,
+          httpStatus: upstream.status,
+          error: relay.ok ? null : relay.error,
+          ...tokens
+        });
+        return;
+      }
+
+      if (!lastFailure) {
+        if (clientClosed || res.destroyed) {
+          lastFailure = {
+            kind: 'client_aborted',
+            message: '客户端在等待上游响应时断开了连接。'
+          };
+        } else {
+          lastFailure = {
+            kind: 'unreachable',
+            message: '模型组合没有可用的候选。'
+          };
+        }
+      }
+      const failure = lastFailure;
+      finish({
+        ok: false,
+        httpStatus: failure.kind === 'http' ? failure.status : null,
+        error: failure.message
+      });
+      if (clientClosed || res.destroyed || res.writableEnded || res.headersSent) return;
+
+      if (failure.kind === 'client_aborted') {
+        return;
+      }
+      if (failure.kind === 'http') {
+        res.writeHead(failure.status, {
+          'Content-Type': failure.isJson
+            ? 'application/json; charset=utf-8'
+            : failure.contentType || 'text/plain; charset=utf-8',
+          'Content-Length': Buffer.byteLength(failure.finalText),
+          'Cache-Control': 'no-store'
+        });
+        res.end(failure.finalText);
+        return;
+      }
+      if (failure.kind === 'key_unreadable') {
+        writeError(
+          res,
+          500,
+          `模型组合 “${route.name}” 的候选密钥无法解密。请在密钥工作台重新保存它或检查 Windows 账户。`,
+          'gateway_error',
+          'key_unreadable'
+        );
+        return;
+      }
+      if (failure.kind === 'payload') {
+        writeError(
+          res,
+          502,
+          `模型组合 “${route.name}” 的候选均返回错误：${failure.message}`,
+          'gateway_error',
+          'upstream_error'
+        );
+        return;
+      }
+      if (failure.kind === 'stream_precommit') {
+        writeError(
+          res,
+          502,
+          `模型组合 “${route.name}” 的所有候选都在返回有效内容前中断：${failure.message}`,
+          'gateway_error',
+          'upstream_stream_failed'
+        );
+        return;
+      }
+      writeError(
+        res,
+        502,
+        `模型组合 “${route.name}” 的候选均不可用：${failure.message}`,
+        'gateway_error',
+        'upstream_unreachable'
+      );
+    } finally {
+      res.removeListener('close', onClientClose);
+    }
+  }
+
+  async _relayRoutedStream(upstream, res, { secret = '', onClientAbort = null } = {}) {
+    const probe = createStreamProbe();
+    const streamState = { buffer: '', usage: null };
+    const decoder = new TextDecoder();
+    const headBuffers = [];
+    let committed = false;
+    let abortedByClient = false;
+    let precommitFailure = null;
+    let relayError = null;
+    let failed = false;
+    const noteClientClose = () => {
+      if (!res.writableEnded) {
+        abortedByClient = true;
+        try {
+          if (onClientAbort) onClientAbort();
+        } catch {
+          // Aborting upstream is best-effort.
+        }
+      }
+    };
+    res.on('close', noteClientClose);
+
+    const commit = () => {
+      if (committed) return true;
+      if (res.writableEnded || res.destroyed) {
+        abortedByClient = true;
+        return false;
+      }
+      const upstreamContentType =
+        upstream.headers && upstream.headers.get
+          ? upstream.headers.get('content-type')
+          : '';
+      try {
+        res.writeHead(upstream.status || 200, {
+          'Content-Type': upstreamContentType || 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no'
+        });
+        committed = true;
+        for (const buffer of headBuffers) res.write(buffer);
+        headBuffers.length = 0;
+        return true;
+      } catch {
+        abortedByClient = true;
+        return false;
+      }
+    };
+
+    const handleSignals = (signals) => {
+      for (const signal of signals) {
+        if (signal.type === 'error') {
+          if (!committed) {
+            precommitFailure = signal.message || '上游在返回内容前报告了错误。';
+            return false;
+          }
+          relayError = signal.message || '上游流返回了错误事件。';
+        } else if (signal.type === 'commit' && !committed) {
+          if (!commit()) return false;
+        }
+      }
+      return true;
+    };
+
+    try {
+      if (upstream.body) {
+        for await (const chunk of upstream.body) {
+          if (res.destroyed) {
+            abortedByClient = true;
+            break;
+          }
+          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          const decoded = decoder.decode(buffer, { stream: true });
+          collectStreamUsage(streamState, decoded);
+          const signals = feedStreamProbe(probe, decoded);
+          if (!committed) {
+            headBuffers.push(buffer);
+            const proceed = handleSignals(signals);
+            if (precommitFailure) break;
+            if (!proceed) {
+              if (!committed) break;
+            }
+          } else {
+            res.write(buffer);
+            handleSignals(signals);
+          }
+        }
+        const tail = decoder.decode();
+        if (abortedByClient) {
+          // No complete client to receive the rest of the decoder output.
+        } else {
+          const tailSignals = feedStreamProbe(probe, tail, { final: true });
+          if (tail) {
+            collectStreamUsage(streamState, tail);
+          }
+          // Flush a final SSE data line even when it did not end in a newline.
+          collectStreamUsage(streamState, '\n');
+          if (!committed && !precommitFailure) {
+            if (tail) headBuffers.push(Buffer.from(tail));
+            handleSignals(tailSignals);
+          } else if (committed && tail && !res.writableEnded) {
+            res.write(tail);
+            handleSignals(tailSignals);
+          } else if (precommitFailure) {
+            // A pre-commit error was already found and no bytes were sent.
+          }
+          if (!committed && !precommitFailure) {
+            // A provider may answer a streaming request with a plain JSON body.
+            // Do not send it until it has been confirmed to be a real answer.
+            const raw = Buffer.concat(headBuffers).toString('utf8');
+            let json = null;
+            try {
+              json = JSON.parse(raw);
+            } catch {
+              json = null;
+            }
+            const errorMessage = extractUpstreamErrorMessage(json);
+            if (errorMessage) {
+              precommitFailure = safeSnippet(errorMessage, secret);
+            } else if (json && Array.isArray(json.choices)) {
+              if (!commit()) {
+                abortedByClient = true;
+              }
+            } else {
+              precommitFailure = '上游在返回任何有效内容前结束了流。';
+            }
+          }
+        }
+      } else if (!abortedByClient) {
+        precommitFailure = '上游在返回任何有效内容前结束了流。';
+      }
+    } catch {
+      failed = true;
+      if (!committed) {
+        precommitFailure = abortedByClient
+          ? null
+          : '读取上游流时发生错误。';
+      } else {
+        relayError = abortedByClient ? '客户端提前断开了流式响应。' : '流式转发中断。';
+        if (!res.writableEnded) {
+          try {
+            res.destroy();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } finally {
+      res.removeListener('close', noteClientClose);
+    }
+
+    let ok = false;
+    let error = null;
+    if (precommitFailure) {
+      error = precommitFailure;
+    } else if (abortedByClient) {
+      error = '客户端提前断开了流式响应。';
+    } else if (!committed) {
+      precommitFailure = '上游在返回任何有效内容前结束了流。';
+      error = precommitFailure;
+    } else if (relayError) {
+      error = relayError;
+    } else if (!failed) {
+      ok = true;
+    } else {
+      error = '流式转发中断。';
+    }
+    if (committed && !abortedByClient && !failed && !res.writableEnded) {
+      try {
+        res.end();
+      } catch {
+        // The response may have closed between the check and end().
+      }
+    }
+
+    return {
+      committed,
+      ok,
+      abortedByClient,
+      precommitFailure,
+      error,
+      promptTokens: streamState.usage ? streamState.usage.promptTokens : null,
+      completionTokens: streamState.usage ? streamState.usage.completionTokens : null,
+      totalTokens: streamState.usage ? streamState.usage.totalTokens : null
+    };
+  }
 }
 
 module.exports = {
   GATEWAY_HOST,
   GATEWAY_VERSION,
   GATEWAY_MAX_BODY_BYTES,
+  GATEWAY_FAILOVER_COOLDOWN_MS,
   GatewayHttpError,
   GatewayServer,
   parseBearer,
@@ -618,6 +1434,9 @@ module.exports = {
   readRequestBody,
   extractUsage,
   collectStreamUsage,
+  createStreamProbe,
+  feedStreamProbe,
+  inspectChatChunk,
   classifyStartError,
   openAiErrorBody
 };

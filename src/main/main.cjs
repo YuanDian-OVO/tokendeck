@@ -23,7 +23,7 @@ const { testConnectivity } = require('../core/connectivity.cjs');
 const { queryQuota } = require('../core/quota.cjs');
 
 const APP_NAME = 'TokenDeck';
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.2.0';
 
 let mainWindow = null;
 let vault = null;
@@ -90,6 +90,7 @@ function buildState() {
     providers: allProviderViews(),
     directory: directoryView(),
     keys: vault.listKeyViews(),
+    routes: vault.listRouteRecords(),
     gateway: {
       running: gatewayStatus.running,
       host: gatewayStatus.host,
@@ -215,6 +216,33 @@ function registerIpc() {
   handle('keys:copy-secret', async (_event, id) => {
     if (typeof id !== 'string') throw new UserError('缺少密钥 ID。');
     clipboard.writeText(decryptStoredKey(id));
+    return {};
+  });
+
+  handle('routes:add', async (_event, input) => {
+    vault.addRoute(input || {});
+    broadcastState();
+    return {};
+  });
+
+  handle('routes:update', async (_event, id, patch) => {
+    if (typeof id !== 'string') throw new UserError('缺少要修改的路由 ID。');
+    vault.updateRoute(id, patch || {});
+    broadcastState();
+    return {};
+  });
+
+  handle('routes:set-enabled', async (_event, id, enabled) => {
+    if (typeof id !== 'string') throw new UserError('缺少路由 ID。');
+    vault.setRouteEnabled(id, Boolean(enabled));
+    broadcastState();
+    return {};
+  });
+
+  handle('routes:remove', async (_event, id) => {
+    if (typeof id !== 'string') throw new UserError('缺少要删除的路由 ID。');
+    vault.removeRoute(id);
+    broadcastState();
     return {};
   });
 
