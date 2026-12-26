@@ -241,10 +241,6 @@ docs/          界面截图与版本发布说明
 - 贡献前请至少运行 `npm run verify`（= `npm test` + `npm run test:dpapi` + `npm run build`）；涉及 UI 的改动再运行 `npm run test:e2e`，涉及启动或打包的改动再运行 `npm run test:e2e:noargs`。
 - 发布打包：运行 `npm run package`；需改打包行为时改 `scripts/package.cjs`。当前产物未签名。
 
-## 支持作者
-
-如果这个项目对你有帮助，可以在 [爱发电](https://afdian.com/a/yuandian) 支持后续开发。赞助完全自愿，不影响本项目在 MIT 许可下的使用。
-
 ## License
 
 [MIT](LICENSE) © 2026 TokenDeck contributors
