@@ -1,8 +1,8 @@
 {
   "name": "tokendeck",
   "productName": "TokenDeck",
-  "version": "0.3.2",
-  "description": "A local-first Windows desktop vault for AI API keys and keyless free endpoints — DPAPI encrypted, with an OpenAI-compatible local gateway, ordered failover, fast local context compression, and a usage dashboard.",
+  "version": "0.3.3",
+  "description": "A local-first Windows desktop vault for AI API keys and keyless free endpoints — DPAPI encrypted, with an OpenAI-compatible local gateway, ordered failover, an auto default route, fast local context compression, and a usage dashboard.",
   "main": "src/main/main.cjs",
   "license": "MIT",
   "author": "TokenDeck contributors",

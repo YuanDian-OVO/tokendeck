@@ -320,6 +320,58 @@ async function main() {
     assert.equal(routeAfterFailover.usage.summary.routeCalls, 1);
     assert.equal(routeAfterFailover.usage.summary.recoveredCalls, 1);
 
+    // 4c) Set the route as the auto default through the UI. The client can now
+    // use model "auto"; the gateway resolves the saved route on every request.
+    await page.getByRole('button', { name: '设为 auto 默认' }).click();
+    await page.waitForFunction(() =>
+      window.tokenDeck.getState().then((state) => state.gateway.defaultRouteId === state.routes[0]?.id)
+    );
+    const autoState = await page.evaluate(() => window.tokenDeck.getState());
+    assert.equal(autoState.gateway.defaultRouteId, routedState.routes[0].id);
+    assert.ok((await page.locator('.route-auto-banner').innerText()).includes('model: auto'));
+
+    const modelsWithAuto = await fetch(`${base}/v1/models`, {
+      headers: { Authorization: `Bearer ${gatewayToken}` }
+    });
+    assert.equal(modelsWithAuto.status, 200);
+    const modelsWithAutoJson = await modelsWithAuto.json();
+    assert.equal(
+      modelsWithAutoJson.data.filter((item) => item.id === 'auto').length,
+      1,
+      'the gateway should list auto exactly once after a default route is selected'
+    );
+
+    const requestsBeforeAutoCall = started.requests.length;
+    const autoResponse = await fetch(`${base}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${gatewayToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'auto', messages: [{ role: 'user', content: 'hi' }] })
+    });
+    assert.equal(autoResponse.status, 200, 'model:auto should follow the saved default route');
+    const autoJson = await autoResponse.json();
+    assert.equal(autoJson.choices[0].message.content, 'fallback ok');
+    const autoRequests = started.requests.slice(requestsBeforeAutoCall);
+    assert.deepEqual(
+      autoRequests.map((item) => item.model),
+      [backupModel],
+      'the primary is cooling down after the combo call, so auto should use the healthy route candidate'
+    );
+
+    let autoCall = null;
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const latestState = await page.evaluate(() => window.tokenDeck.getState());
+      autoCall = latestState.usage.calls[0];
+      if (autoCall && autoCall.model === 'auto' && autoCall.routeName === routeName) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(autoCall.model, 'auto');
+    assert.equal(autoCall.routeName, routeName);
+    assert.equal(autoCall.ok, true);
+    assert.deepEqual(
+      autoCall.attempts.map((attempt) => [attempt.model, attempt.ok, attempt.httpStatus]),
+      [[backupModel, true, 200]]
+    );
+
     // Restore the user's clipboard before closing the first app instance.
     await electronApp.evaluate(({ clipboard }, text) => clipboard.writeText(text), originalClipboard);
     clipboardRestored = true;
@@ -351,6 +403,7 @@ async function main() {
     assert.equal(restarted.gateway.running, true, 'the loopback gateway should start again after relaunch');
     assert.equal(restarted.routes.length, 1, 'the combo route should persist across restart');
     assert.equal(restarted.routes[0].name, routeName);
+    assert.equal(restarted.gateway.defaultRouteId, restarted.routes[0].id, 'the auto default should persist');
     assert.deepEqual(
       restarted.routes[0].steps.map((step) => step.model),
       [primaryModel, backupModel]
@@ -366,6 +419,7 @@ async function main() {
       'the restarted gateway should list the persisted model'
     );
     assert.ok(restartedModels.data.some((item) => item.id === `combo:${routeName}`));
+    assert.equal(restartedModels.data.filter((item) => item.id === 'auto').length, 1);
 
     await page.locator('nav[aria-label="主导航"]').getByRole('button', { name: /密钥工作台/ }).click();
     await page.waitForSelector('.key-card');
@@ -390,7 +444,7 @@ async function main() {
 
     success = true;
     console.log(
-      `TokenDeck E2E passed${packagedExe ? ' (packaged app)' : ''}: Electron window -> UI add key -> dpapi-v1 vault -> reveal/hide -> clipboard copy -> UI create combo route -> real 429-to-backup failover and attempt metadata -> full restart persisted key/route/DPAPI/gateway token.`
+      `TokenDeck E2E passed${packagedExe ? ' (packaged app)' : ''}: Electron window -> UI add key -> dpapi-v1 vault -> reveal/hide -> clipboard copy -> UI create combo route -> real 429-to-backup failover and attempt metadata -> UI set auto default -> model:auto routed -> full restart persisted key/route/auto default/DPAPI/gateway token.`
     );
   } finally {
     if (electronApp) {

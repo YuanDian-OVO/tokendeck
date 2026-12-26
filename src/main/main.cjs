@@ -104,6 +104,7 @@ function buildState() {
       host: gatewayStatus.host,
       port: gatewayStatus.running ? gatewayStatus.port : configuredPort,
       configuredPort,
+      defaultRouteId: vault.getDefaultRouteId(),
       enabled: vault.getGatewayEnabled(),
       tokenMasked,
       error: gatewayStartError
@@ -271,6 +272,13 @@ function registerIpc() {
   handle('routes:remove', async (_event, id) => {
     if (typeof id !== 'string') throw new UserError('缺少要删除的路由 ID。');
     vault.removeRoute(id);
+    broadcastState();
+    return {};
+  });
+
+  handle('routes:set-default', async (_event, id) => {
+    if (id !== null && typeof id !== 'string') throw new UserError('默认路由 ID 无效。');
+    vault.setDefaultRouteId(id);
     broadcastState();
     return {};
   });

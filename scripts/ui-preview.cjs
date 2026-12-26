@@ -13,6 +13,7 @@ const { allProviderViews } = require('../src/core/providers.cjs');
 const { directoryView } = require('../src/core/directory.cjs');
 const { parseQuota } = require('../src/core/quota.cjs');
 const { GATEWAY_VERSION } = require('../src/core/gateway.cjs');
+const { version: APP_VERSION } = require('../package.json');
 
 const root = path.resolve(__dirname, '..');
 const dist = path.join(root, 'dist', 'renderer');
@@ -279,7 +280,7 @@ function buildDemoState() {
   return {
     app: {
       name: 'TokenDeck',
-      version: '0.3.1',
+      version: APP_VERSION,
       platform: 'win32',
       dataDir: 'C:\\Users\\you\\AppData\\Roaming\\TokenDeck',
       dpapiAvailable: true,
@@ -320,6 +321,7 @@ function buildDemoState() {
       host: '127.0.0.1',
       port: 8787,
       configuredPort: 8787,
+      defaultRouteId: 'demo-route-daily',
       enabled: true,
       tokenMasked: 'td_••••••••8Qm2',
       error: null
@@ -396,6 +398,7 @@ async function main() {
         updateRoute: () => ok(),
         setRouteEnabled: () => ok(),
         removeRoute: () => ok(),
+        setDefaultRoute: () => ok(),
         checkKey: () => ok({ result: { ok: true, status: 'ok', httpStatus: 200, detail: '演示模式', model: 'demo', providerId: 'deepseek' } }),
         queryQuota: () => ok({ result: { ok: true, supported: true, summary: '演示模式', items: [] } }),
         discoverModels: () => ok({

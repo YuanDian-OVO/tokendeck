@@ -9,6 +9,7 @@ import {
   Pencil,
   Plus,
   ShieldCheck,
+  Star,
   Trash2,
   X
 } from 'lucide-react';
@@ -342,7 +343,7 @@ function RouteFormModal({ mode, route, initialName = '', keys, providers, api, o
 
 export default function RoutesView({ state, showToast, goKeys }) {
   const routes = state.routes || [];
-  const { keys, providers } = state;
+  const { keys, providers, gateway } = state;
   const [modal, setModal] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [busyId, setBusyId] = useState(null);
@@ -350,6 +351,16 @@ export default function RoutesView({ state, showToast, goKeys }) {
   const providersById = useMemo(
     () => new Map(providers.map((provider) => [provider.id, provider])),
     [providers]
+  );
+  const defaultRouteId = gateway?.defaultRouteId || null;
+  const defaultRoute = routes.find((route) => route.id === defaultRouteId) || null;
+  const defaultUsable = Boolean(
+    defaultRoute &&
+      defaultRoute.enabled !== false &&
+      defaultRoute.steps.some((step) => {
+        const key = keysById.get(step.keyId);
+        return key && key.enabled && Array.isArray(key.models) && key.models.includes(step.model);
+      })
   );
   const canCreate = keys.some((key) => Array.isArray(key.models) && key.models.length > 0);
   const activeRoutes = routes.filter((route) => route.enabled).length;
@@ -364,13 +375,37 @@ export default function RoutesView({ state, showToast, goKeys }) {
     }
   }
 
+  async function handleDefault(route, makeDefault) {
+    if (busyId) return;
+    setBusyId(`default:${route.id}`);
+    try {
+      const result = await window.tokenDeck.setDefaultRoute(makeDefault ? route.id : null);
+      unwrapResult(result, '更新 auto 默认路由失败。');
+      showToast(
+        makeDefault
+          ? `已把 ${route.name} 设为 auto 默认；客户端 model 填 auto 即可按顺序降级。`
+          : '已取消 auto 默认路由，/v1/models 不再列出 auto。'
+      );
+    } catch (error) {
+      showToast(error.message || '更新 auto 默认路由失败。', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function handleToggle(route, enabled) {
     if (busyId) return;
     setBusyId(`toggle:${route.id}`);
     try {
       const result = await window.tokenDeck.setRouteEnabled(route.id, enabled);
       unwrapResult(result, '更新路由启用状态失败。');
-      showToast(enabled ? `路由 ${route.name} 已启用。` : `路由 ${route.name} 已停用，直连模型不受影响。`);
+      showToast(
+        enabled
+          ? `路由 ${route.name} 已启用。`
+          : route.id === defaultRouteId
+            ? `路由 ${route.name} 已停用；auto 默认入口也暂时不可用。`
+            : `路由 ${route.name} 已停用，直连模型不受影响。`
+      );
     } catch (error) {
       showToast(error.message || '更新路由启用状态失败。', 'error');
     } finally {
@@ -379,9 +414,13 @@ export default function RoutesView({ state, showToast, goKeys }) {
   }
 
   function requestDelete(route) {
+    const defaultNote =
+      route.id === defaultRouteId
+        ? ' 它当前是 auto 默认路由；删除后 auto 也会被清空，需要重新指定默认路由。'
+        : '';
     setConfirm({
       title: `删除组合路由“${route.name}”？`,
-      message: `客户端对 combo:${route.name} 的请求将不再匹配到这条路由。`,
+      message: `客户端对 combo:${route.name} 的请求将不再匹配到这条路由。${defaultNote}`,
       detail: '只删除这条路由配置。它引用的密钥、模型、余额快照与已有调用记录都会保留；直接使用模型名的请求也不受影响。',
       confirmLabel: '删除路由',
       tone: 'danger',
@@ -404,8 +443,8 @@ export default function RoutesView({ state, showToast, goKeys }) {
           <p className="eyebrow">ORDERED FAILOVER</p>
           <h1>组合路由</h1>
           <p className="page-desc">
-            把自带 Key 或免登录的模型排好先后顺序，用 <code>model: combo:名称</code> 调用的请求会在失败或上下文超限时自动尝试下一段。
-            这是显式选择加入的故障转移，直接写模型名的请求保持原有行为。
+            把自带 Key 或免登录的模型排好先后顺序：显式使用 <code>combo:名称</code>，或把一条路由设为 <code>auto</code> 默认后只填 <code>model: auto</code>，请求会在失败或上下文超限时自动尝试下一段。
+            直接写普通模型名仍然直连，不会切换。
           </p>
         </div>
         <div className="page-actions">
@@ -420,6 +459,49 @@ export default function RoutesView({ state, showToast, goKeys }) {
           </button>
         </div>
       </header>
+
+      <section
+        className={cx('panel route-auto-banner', defaultRoute && !defaultUsable && 'is-warning')}
+        aria-label="auto 默认路由"
+      >
+        <div className="route-auto-main">
+          <span className="route-auto-icon" aria-hidden="true">
+            <Star size={19} />
+          </span>
+          {defaultRoute && defaultUsable ? (
+            <div>
+              <p className="eyebrow">DEFAULT ROUTE</p>
+              <h3>
+                <code>model: auto</code> 会使用路由「{defaultRoute.name}」
+              </h3>
+              <p>
+                客户端统一填写 <code>auto</code> 即可。每次请求都会按「{defaultRoute.name}」当前启用的候选顺序降级；修改路由时不需要改客户端配置。
+              </p>
+            </div>
+          ) : defaultRoute ? (
+            <div>
+              <p className="eyebrow">DEFAULT ROUTE · UNAVAILABLE</p>
+              <h3>
+                <code>auto</code> 当前不可用：默认路由「{defaultRoute.name}」已停用或没有可用候选
+              </h3>
+              <p>启用这条路由并检查密钥和模型后，auto 会自动重新出现在 /v1/models；也可以把其他可用路由设为默认。</p>
+            </div>
+          ) : (
+            <div>
+              <p className="eyebrow">DEFAULT ROUTE</p>
+              <h3>指定一条路由，让客户端统一填写 auto</h3>
+              <p>
+                创建组合后，在任意可用路由的卡片上点「设为 auto 默认」。之后客户端 model 只填 <code>auto</code>，就能按该路由的候选顺序切换；普通模型名仍然直连。
+              </p>
+            </div>
+          )}
+        </div>
+        {defaultRoute && defaultUsable ? (
+          <button type="button" className="btn btn-soft btn-small" onClick={() => copyAlias('auto')}>
+            <Copy size={14} /> 复制 auto
+          </button>
+        ) : null}
+      </section>
 
       <section className="panel route-intro">
         <div className="route-intro-main">
@@ -497,6 +579,7 @@ export default function RoutesView({ state, showToast, goKeys }) {
             const readyCount = stepStates.filter((entry) => entry.status === 'ready').length;
             const unavailableCount = stepStates.length - readyCount;
             const usable = route.enabled && readyCount > 0;
+            const isDefault = route.id === defaultRouteId;
             return (
               <article className={cx('panel route-card', !usable && 'is-inactive')} key={route.id}>
                 <header className="route-card-head">
@@ -513,6 +596,11 @@ export default function RoutesView({ state, showToast, goKeys }) {
                         <span className={cx('route-compress-tag', route.compressOnFailover === false && 'is-off')}>
                           换线压缩 {route.compressOnFailover === false ? '关' : '开'}
                         </span>
+                        {isDefault ? (
+                          <span className="route-default-tag">
+                            <Star size={10} /> auto 默认
+                          </span>
+                        ) : null}
                       </div>
                       <button
                         type="button"
@@ -526,6 +614,26 @@ export default function RoutesView({ state, showToast, goKeys }) {
                     </div>
                   </div>
                   <div className="route-card-actions">
+                    <button
+                      type="button"
+                      className={cx('btn btn-small route-default-button', isDefault ? 'btn-soft' : 'btn-secondary')}
+                      onClick={() => handleDefault(route, !isDefault)}
+                      disabled={Boolean(busyId) || (!isDefault && !usable)}
+                      title={
+                        !isDefault && !usable
+                          ? '只有已启用且至少有一段可用候选的路由才能设为 auto 默认'
+                          : isDefault
+                            ? '取消 auto 默认路由'
+                            : '设为客户端 model: auto 时使用的默认路由'
+                      }
+                    >
+                      <Star size={14} />{' '}
+                      {busyId === `default:${route.id}`
+                        ? '正在保存…'
+                        : isDefault
+                          ? '取消默认'
+                          : '设为 auto 默认'}
+                    </button>
                     <button
                       type="button"
                       className="btn btn-secondary btn-small"

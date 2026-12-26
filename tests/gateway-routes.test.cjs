@@ -297,6 +297,81 @@ test('disabled routes and routes without usable candidates are rejected with str
   assert.equal(models.data.some((item) => item.id === 'combo:daily'), false);
 });
 
+test('auto follows the selected default route and reports honest configuration errors', async (t) => {
+  const seen = [];
+  let failPrimary = true;
+  const f = await setup(t, async (url, options) => {
+    const forwarded = JSON.parse(options.body);
+    seen.push(forwarded.model);
+    if (forwarded.model === 'model-one' && failPrimary) {
+      return jsonResponse(429, { error: { message: 'primary rate limited' } });
+    }
+    return success(forwarded.model);
+  });
+
+  let models = await (await request(f.base, '/v1/models', { tokenValue: f.apiKey })).json();
+  assert.equal(models.data.some((item) => item.id === 'auto'), false);
+  let response = await chat(f, { model: 'auto' });
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).error.code, 'default_route_not_set');
+  assert.equal(seen.length, 0);
+
+  f.vault.setDefaultRouteId(f.route.id);
+  models = await (await request(f.base, '/v1/models', { tokenValue: f.apiKey })).json();
+  assert.equal(models.data.filter((item) => item.id === 'auto').length, 1);
+  assert.equal(models.data.find((item) => item.id === 'auto').owned_by, 'tokendeck-route');
+  assert.ok(models.data.some((item) => item.id === 'combo:daily'));
+
+  response = await chat(f, { model: 'AUTO' });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).choices[0].message.content, 'model-two ok');
+  assert.deepEqual(seen, ['model-one', 'model-two']);
+  let routed = f.usage.listCalls()[0];
+  assert.equal(routed.model, 'auto');
+  assert.equal(routed.routeName, 'daily');
+  assert.equal(routed.ok, true);
+  assert.equal(routed.attempts.length, 2);
+  assert.equal(routed.attempts[0].httpStatus, 429);
+  assert.equal(routed.attempts[1].model, 'model-two');
+
+  f.vault.setRouteEnabled(f.route.id, false);
+  models = await (await request(f.base, '/v1/models', { tokenValue: f.apiKey })).json();
+  assert.equal(models.data.some((item) => item.id === 'auto'), false);
+  response = await chat(f, { model: 'auto' });
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).error.code, 'route_disabled');
+  assert.equal(seen.length, 2);
+
+  f.vault.setRouteEnabled(f.route.id, true);
+  f.vault.setKeyEnabled(f.primary.id, false);
+  f.vault.setKeyEnabled(f.backup.id, false);
+  response = await chat(f, { model: 'auto' });
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error.code, 'route_no_candidates');
+  assert.equal(seen.length, 2);
+
+  f.vault.setKeyEnabled(f.backup.id, true);
+  const later = f.vault.addRoute({ name: 'later', steps: [{ keyId: f.backup.id, model: 'model-two' }] });
+  f.vault.setDefaultRouteId(later.id);
+  models = await (await request(f.base, '/v1/models', { tokenValue: f.apiKey })).json();
+  assert.ok(models.data.some((item) => item.id === 'auto'));
+  failPrimary = false;
+  response = await chat(f, { model: 'auto' });
+  assert.equal(response.status, 200);
+  assert.equal(seen.at(-1), 'model-two');
+  routed = f.usage.listCalls()[0];
+  assert.equal(routed.routeName, 'later');
+  assert.equal(routed.attempts.length, 1);
+  assert.equal(routed.model, 'auto');
+
+  f.vault.setDefaultRouteId(null);
+  models = await (await request(f.base, '/v1/models', { tokenValue: f.apiKey })).json();
+  assert.equal(models.data.some((item) => item.id === 'auto'), false);
+  response = await chat(f, { model: 'auto' });
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).error.code, 'default_route_not_set');
+});
+
 test('streaming: role-only and error events are buffered, then the backup stream is committed', async (t) => {
   const encoder = new TextEncoder();
   const backupChunks = [

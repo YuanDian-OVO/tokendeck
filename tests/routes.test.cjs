@@ -8,7 +8,9 @@ const path = require('node:path');
 const { VaultStore } = require('../src/core/vault.cjs');
 const { FakeSecretBox } = require('../src/core/secret-box.cjs');
 const {
+  AUTO_MODEL_ID,
   routeAlias,
+  isAutoModel,
   normalizeRouteName,
   normalizeRouteSteps,
   findRoute,
@@ -140,4 +142,45 @@ test('old vaults without routes load with an empty route list', (t) => {
   fs.writeFileSync(f.filePath, JSON.stringify(raw));
   const reopened = new VaultStore({ filePath: f.filePath, secretBox: new FakeSecretBox() }).load();
   assert.deepEqual(reopened.listRouteRecords(), []);
+});
+
+test('auto is reserved and a default route survives reload until it is removed or cleared', (t) => {
+  assert.equal(AUTO_MODEL_ID, 'auto');
+  assert.equal(isAutoModel(' AUTO '), true);
+  assert.equal(isAutoModel('auto-model'), false);
+  assert.equal(isAutoModel(null), false);
+
+  const f = fixture(t);
+  const a = addKey(f.store, 'Alpha', ['m1']);
+  const b = addKey(f.store, 'Bravo', ['m2']);
+  assert.equal(f.store.getDefaultRouteId(), null);
+  assert.throws(() => addKey(f.store, 'Reserved', ['AUTO']), /保留/);
+
+  const daily = f.store.addRoute({
+    name: 'daily',
+    steps: [
+      { keyId: a.id, model: 'm1' },
+      { keyId: b.id, model: 'm2' }
+    ]
+  });
+  assert.equal(f.store.setDefaultRouteId(daily.id), daily.id);
+  assert.equal(f.store.getDefaultRouteId(), daily.id);
+
+  const reopened = new VaultStore({ filePath: f.filePath, secretBox: new FakeSecretBox() }).load();
+  assert.equal(reopened.getDefaultRouteId(), daily.id);
+  reopened.setRouteEnabled(daily.id, false);
+  assert.throws(() => reopened.setDefaultRouteId(daily.id), /先启用/);
+  reopened.setRouteEnabled(daily.id, true);
+  assert.equal(reopened.setDefaultRouteId(daily.id), daily.id);
+  assert.throws(() => reopened.setDefaultRouteId('missing'), /找不到/);
+  reopened.removeRoute(daily.id);
+  assert.equal(reopened.getDefaultRouteId(), null);
+
+  const later = reopened.addRoute({
+    name: 'later',
+    steps: [{ keyId: b.id, model: 'm2' }]
+  });
+  reopened.setDefaultRouteId(later.id);
+  assert.equal(reopened.setDefaultRouteId(null), null);
+  assert.equal(reopened.getDefaultRouteId(), null);
 });

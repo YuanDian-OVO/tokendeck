@@ -23,14 +23,14 @@ const EXAMPLE_TABS = [
   { id: 'curl', label: 'cURL' }
 ];
 
-function buildExample(endpoint, tab) {
+function buildExample(endpoint, tab, model = 'auto') {
   if (tab === 'python') {
     return [
       'from openai import OpenAI',
       '',
       `client = OpenAI(base_url="${endpoint}", api_key="td_你的网关令牌")`,
       'response = client.chat.completions.create(',
-      '    model="deepseek-chat",',
+      `    model="${model}",`,
       '    messages=[{"role": "user", "content": "你好"}],',
       ')',
       'print(response.choices[0].message.content)'
@@ -41,13 +41,13 @@ function buildExample(endpoint, tab) {
       `curl ${endpoint}/chat/completions \\`,
       '  -H "Authorization: Bearer td_你的网关令牌" \\',
       '  -H "Content-Type: application/json" \\',
-      '  -d \'{"model":"deepseek-chat","messages":[{"role":"user","content":"你好"}]}\''
+      `  -d '{"model":"${model}","messages":[{"role":"user","content":"你好"}]}'`
     ].join('\n');
   }
   return [
     '$headers = @{ Authorization = "Bearer td_你的网关令牌" }',
     '$body = @{',
-    '  model = "deepseek-chat"',
+      `  model = "${model}"`,
     '  messages = @(@{ role = "user"; content = "你好" })',
     '} | ConvertTo-Json -Depth 5',
     'Invoke-RestMethod -Method Post -Uri "' +
@@ -74,7 +74,17 @@ export default function GatewayView({ state, showToast, goRoutes }) {
   const statusLabel = running ? '运行中' : failed ? '启动失败' : gateway.enabled ? '正在启动' : '已停止';
   const endpoint = `http://127.0.0.1:${gateway.port}/v1`;
   const enabledKeyCount = keys.filter((key) => key.enabled).length;
-  const example = buildExample(endpoint, exampleTab);
+  const routes = state.routes || [];
+  const defaultRoute = routes.find((route) => route.id === gateway.defaultRouteId) || null;
+  const defaultUsable = Boolean(
+    defaultRoute &&
+      defaultRoute.enabled !== false &&
+      defaultRoute.steps.some((step) => {
+        const key = keys.find((item) => item.id === step.keyId);
+        return key && key.enabled && Array.isArray(key.models) && key.models.includes(step.model);
+      })
+  );
+  const example = buildExample(endpoint, exampleTab, defaultUsable ? 'auto' : 'deepseek-chat');
 
   async function copy(value, label) {
     try {
@@ -268,6 +278,52 @@ export default function GatewayView({ state, showToast, goRoutes }) {
         </div>
       ) : null}
 
+      <section
+        className={cx('panel gateway-auto-banner', defaultRoute && !defaultUsable && 'is-warning')}
+        aria-label="auto 默认路由"
+      >
+        <div className="gateway-auto-main">
+          <span className="gateway-auto-icon" aria-hidden="true">
+            <GitBranch size={19} />
+          </span>
+          {defaultRoute && defaultUsable ? (
+            <div>
+              <p className="eyebrow">DEFAULT ROUTE</p>
+              <h3>
+                <code>auto</code> 现在会按组合「{defaultRoute.name}」的顺序降级
+              </h3>
+              <p>
+                客户端只填 <code>model: auto</code> 即可，改路由时不用改客户端。当前默认路由已启用且至少有一段候选可用。
+              </p>
+            </div>
+          ) : defaultRoute ? (
+            <div>
+              <p className="eyebrow">DEFAULT ROUTE · UNAVAILABLE</p>
+              <h3>
+                <code>auto</code> 暂时不可用：默认路由「{defaultRoute.name}」已停用或没有可用候选
+              </h3>
+              <p>启用该路由并检查引用的密钥和模型后，auto 会重新出现在 /v1/models。</p>
+            </div>
+          ) : (
+            <div>
+              <p className="eyebrow">DEFAULT ROUTE</p>
+              <h3>还没有设置 auto 默认路由</h3>
+              <p>
+                到「组合路由」把一条可用路由设为默认，之后客户端 model 填 <code>auto</code> 就会自动按顺序切换。直接填普通模型名仍然不走故障转移。
+              </p>
+            </div>
+          )}
+        </div>
+        {defaultUsable ? (
+          <button type="button" className="btn btn-soft btn-small" onClick={() => copy('auto', '默认模型名 auto')}>
+            <Copy size={14} /> 复制 auto
+          </button>
+        ) : null}
+        <button type="button" className="btn btn-soft btn-small" onClick={goRoutes}>
+          {defaultRoute ? '检查路由' : '设置默认路由'} <ArrowRight size={14} />
+        </button>
+      </section>
+
       <section className="gateway-controls panel">
         <div className="gateway-control-copy">
           <h3>运行控制</h3>
@@ -350,7 +406,7 @@ export default function GatewayView({ state, showToast, goRoutes }) {
             <li>
               <span className="endpoint-method get">GET</span>
               <code>/v1/models</code>
-              <span>已启用的直连模型与组合路由别名</span>
+              <span>直连模型、auto 默认入口与 combo 路由别名</span>
             </li>
             <li>
               <span className="endpoint-method post">POST</span>
@@ -359,8 +415,8 @@ export default function GatewayView({ state, showToast, goRoutes }) {
             </li>
           </ul>
           <p className="gateway-panel-copy">
-            普通模型名会匹配第一把启用且包含该模型的密钥，失败不会自动换 Key。只有显式使用{' '}
-            <code>combo:名称</code> 时，才按组合路由中配置的密钥和模型顺序尝试，并在失败时切换下一段。
+            普通模型名会匹配第一把启用且包含该模型的密钥，失败不会自动换 Key。使用 <code>auto</code> 会走你指定的默认组合路由，使用{' '}
+            <code>combo:名称</code> 会显式指定一条组合路由；两者都会按密钥和模型顺序尝试，并在失败时切换下一段。
           </p>
           <button type="button" className="text-button gateway-routes-link" onClick={goRoutes}>
             <GitBranch size={14} /> 配置组合路由 <ArrowRight size={14} />
@@ -407,8 +463,8 @@ export default function GatewayView({ state, showToast, goRoutes }) {
           </pre>
         </div>
         <p className="code-examples-foot">
-          把示例里的令牌换成你刚复制的网关令牌。model 通常填已登记的模型 ID；需要按顺序自动故障转移时，改填组合路由页给出的{' '}
-          <code>combo:名称</code>。model 是必填的，不填不会替你猜。
+          把示例里的令牌换成你刚复制的网关令牌。普通调用填已登记的模型 ID；需要按顺序自动故障转移时，填组合路由页给出的{' '}
+          <code>combo:名称</code>，或把常用路由设为默认后统一填 <code>auto</code>。model 是必填的，不填不会替你猜。
         </p>
       </section>
 
@@ -418,7 +474,7 @@ export default function GatewayView({ state, showToast, goRoutes }) {
           <strong>它不做什么</strong>
         </div>
         <ul>
-          <li>只有显式使用 combo: 路由才按顺序做故障转移；不是多 Key 池负载均衡，也不会在普通模型名下自动换 Key 或对同一段自动重试。</li>
+          <li>只有 auto 默认路由或显式 combo: 路由才按顺序做故障转移；普通模型名不会自动换 Key，也不是多 Key 池负载均衡，或对同一段自动重试。</li>
           <li>只在尚未向客户端提交正文前切换；一旦已输出正文，后续流中断不会重放请求。</li>
           <li>没有 CORS 公共 API，不暴露局域网或公网，也不保存请求与响应正文。</li>
           <li>不管理上游计费；调用记录只是本机对经过网关的请求做的本地统计。</li>

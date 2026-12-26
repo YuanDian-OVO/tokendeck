@@ -3,12 +3,17 @@
 const { UserError } = require('./security.cjs');
 
 const ROUTE_PREFIX = 'combo:';
+const AUTO_MODEL_ID = 'auto';
 const MAX_ROUTES = 30;
 const MAX_ROUTE_STEPS = 8;
 const FAILOVER_HTTP_STATUSES = new Set([401, 403, 404, 408, 409, 425, 429]);
 
 function routeAlias(name) {
   return `${ROUTE_PREFIX}${name}`;
+}
+
+function isAutoModel(model) {
+  return typeof model === 'string' && model.trim().toLowerCase() === AUTO_MODEL_ID;
 }
 
 function normalizeRouteName(raw) {
@@ -92,10 +97,12 @@ function isFailoverStatus(status) {
 
 module.exports = {
   ROUTE_PREFIX,
+  AUTO_MODEL_ID,
   MAX_ROUTES,
   MAX_ROUTE_STEPS,
   FAILOVER_HTTP_STATUSES,
   routeAlias,
+  isAutoModel,
   normalizeRouteName,
   normalizeRouteSteps,
   findRoute,

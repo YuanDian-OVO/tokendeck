@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { getProvider } = require('./providers.cjs');
 const {
+  AUTO_MODEL_ID,
   MAX_ROUTES,
   normalizeRouteName,
   normalizeRouteSteps,
@@ -104,6 +105,9 @@ class VaultStore {
     if (typeof gateway.enabled !== 'boolean') gateway.enabled = true;
     if (!Number.isInteger(gateway.port)) gateway.port = DEFAULT_GATEWAY_PORT;
     if (gateway.token === undefined) gateway.token = null;
+    if (typeof gateway.defaultRouteId !== 'string' || !gateway.defaultRouteId) {
+      gateway.defaultRouteId = null;
+    }
 
     for (const record of this.state.keys) {
       if (!record || typeof record !== 'object' || typeof record.id !== 'string' || !record.secret) {
@@ -128,6 +132,9 @@ class VaultStore {
       }
       if (typeof route.enabled !== 'boolean') route.enabled = true;
       if (typeof route.compressOnFailover !== 'boolean') route.compressOnFailover = true;
+    }
+    if (gateway.defaultRouteId && !this.state.routes.some((route) => route.id === gateway.defaultRouteId)) {
+      gateway.defaultRouteId = null;
     }
     const hadToken = Boolean(gateway.token);
     this._ensureGatewayToken();
@@ -480,6 +487,9 @@ class VaultStore {
       (this.state.routes || []).map((route) => routeAlias(route.name).toLowerCase())
     );
     for (const model of models || []) {
+      if (String(model).toLowerCase() === AUTO_MODEL_ID) {
+        throw new UserError('模型名 “auto” 已保留给默认组合路由，请给这个直连模型换一个别名或不要登记它。');
+      }
       if (reserved.has(String(model).toLowerCase())) {
         throw new UserError(`模型 “${model}” 与已有路由同名，请改个模型名或先删除同名路由。`);
       }
@@ -540,8 +550,35 @@ class VaultStore {
     const index = this.state.routes.findIndex((item) => item.id === id);
     if (index < 0) throw new UserError('找不到这条路由，它可能已经被删除。');
     const [removed] = this.state.routes.splice(index, 1);
+    if (this.state.settings.gateway.defaultRouteId === id) {
+      this.state.settings.gateway.defaultRouteId = null;
+    }
     this._save();
     return removed.id;
+  }
+
+  getDefaultRouteId() {
+    this._ensureState();
+    const id = this.state.settings.gateway.defaultRouteId;
+    if (typeof id !== 'string') return null;
+    return (this.state.routes || []).some((route) => route.id === id) ? id : null;
+  }
+
+  setDefaultRouteId(id) {
+    this._ensureState();
+    const gateway = this.state.settings.gateway;
+    if (id === null || id === undefined || id === '') {
+      gateway.defaultRouteId = null;
+      this._save();
+      return null;
+    }
+    if (typeof id !== 'string') throw new UserError('默认路由 ID 无效。');
+    const route = (this.state.routes || []).find((item) => item.id === id);
+    if (!route) throw new UserError('找不到要设为默认的路由，它可能已经被删除。');
+    if (route.enabled === false) throw new UserError('请先启用这条路由，再把它设为 auto 默认路由。');
+    gateway.defaultRouteId = route.id;
+    this._save();
+    return route.id;
   }
 
   getGatewayEnabled() {

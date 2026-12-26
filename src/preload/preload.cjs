@@ -19,6 +19,7 @@ const tokenDeck = {
   updateRoute: (id, patch) => invoke('routes:update', id, patch),
   setRouteEnabled: (id, enabled) => invoke('routes:set-enabled', id, enabled),
   removeRoute: (id) => invoke('routes:remove', id),
+  setDefaultRoute: (id) => invoke('routes:set-default', id),
   setGatewayEnabled: (enabled) => invoke('gateway:set-enabled', enabled),
   setGatewayPort: (port) => invoke('gateway:set-port', port),
   rotateGatewayToken: () => invoke('gateway:rotate-token'),

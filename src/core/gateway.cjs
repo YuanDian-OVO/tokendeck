@@ -9,8 +9,10 @@ const { upstreamAuthHeaders } = require('./upstream-auth.cjs');
 const { getProvider } = require('./providers.cjs');
 const { compressMessagesForFailover, contextLengthError } = require('./context-compression.cjs');
 const {
+  AUTO_MODEL_ID,
   ROUTE_PREFIX,
   routeAlias,
+  isAutoModel,
   findRoute,
   routeCandidates,
   isFailoverStatus
@@ -19,7 +21,7 @@ const {
 const GATEWAY_HOST = '127.0.0.1';
 const GATEWAY_MAX_BODY_BYTES = 1024 * 1024;
 const GATEWAY_HEADER_TIMEOUT_MS = 180000;
-const GATEWAY_VERSION = '0.3.1';
+const GATEWAY_VERSION = '0.3.3';
 const GATEWAY_FAILOVER_COOLDOWN_MS = 30000;
 const GATEWAY_USER_AGENT = `TokenDeck/${GATEWAY_VERSION}`;
 
@@ -489,17 +491,30 @@ class GatewayServer {
   }
 
   _handleModels(res) {
-    const records = this.vault.listKeyRecords().filter((record) => record.enabled !== false);
+    const keyRecords = this.vault.listKeyRecords();
+    const records = keyRecords.filter((record) => record.enabled !== false);
     const seen = new Set();
     const data = [];
+    const defaultId = this.vault.getDefaultRouteId();
+    const defaultRoute = defaultId
+      ? this.vault.listRouteRecords().find((route) => route.id === defaultId) || null
+      : null;
+    if (
+      defaultRoute &&
+      defaultRoute.enabled !== false &&
+      routeCandidates(defaultRoute, keyRecords).length
+    ) {
+      data.push({ id: AUTO_MODEL_ID, object: 'model', created: 0, owned_by: 'tokendeck-route' });
+      seen.add(AUTO_MODEL_ID);
+    }
     for (const record of records) {
       for (const model of record.models || []) {
+        if (String(model).toLowerCase() === AUTO_MODEL_ID) continue;
         if (seen.has(model)) continue;
         seen.add(model);
         data.push({ id: model, object: 'model', created: 0, owned_by: record.providerId });
       }
     }
-    const keyRecords = this.vault.listKeyRecords();
     for (const route of this.vault.listRouteRecords()) {
       if (route.enabled === false) continue;
       if (!routeCandidates(route, keyRecords).length) continue;
@@ -560,6 +575,51 @@ class GatewayServer {
 
     const model = body.model.trim();
     const allRoutes = this.vault.listRouteRecords();
+    if (isAutoModel(model)) {
+      const defaultId = this.vault.getDefaultRouteId();
+      const defaultRoute = defaultId
+        ? allRoutes.find((item) => item.id === defaultId) || null
+        : null;
+      if (!defaultRoute) {
+        writeError(
+          res,
+          404,
+          '还没有设置 auto 默认路由。请先在 TokenDeck 的“组合路由”页把一条已启用的路由设为默认，再使用 model: auto。',
+          'invalid_request_error',
+          'default_route_not_set'
+        );
+        return;
+      }
+      if (defaultRoute.enabled === false) {
+        writeError(
+          res,
+          404,
+          `auto 默认路由 “${defaultRoute.name}” 已停用。请启用它，或在 TokenDeck 中改设其他默认路由。`,
+          'invalid_request_error',
+          'route_disabled'
+        );
+        return;
+      }
+      const candidates = routeCandidates(defaultRoute, this.vault.listKeyRecords());
+      if (!candidates.length) {
+        writeError(
+          res,
+          503,
+          `auto 默认路由 “${defaultRoute.name}” 没有可用候选。请检查路由中的密钥和模型是否仍存在、密钥是否已启用。`,
+          'gateway_error',
+          'route_no_candidates'
+        );
+        return;
+      }
+      await this._handleRoutedChat(req, res, {
+        body,
+        model: AUTO_MODEL_ID,
+        route: defaultRoute,
+        candidates,
+        startedAt
+      });
+      return;
+    }
     const route = findRoute(allRoutes, model);
     if (route) {
       if (route.enabled === false) {

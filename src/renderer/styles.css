@@ -3944,6 +3944,93 @@ p {
 
 /* ---------- Combo routes ---------- */
 
+.route-auto-banner,
+.gateway-auto-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px 22px;
+  background:
+    radial-gradient(420px 150px at 0% 0%, rgba(111, 91, 226, 0.11), transparent 75%),
+    #fbfaff;
+  border-color: #ddd5f4;
+}
+
+.route-auto-banner.is-warning,
+.gateway-auto-banner.is-warning {
+  background: #fff9ec;
+  border-color: #ead7ad;
+}
+
+.route-auto-main,
+.gateway-auto-main {
+  display: flex;
+  flex: 1 1 420px;
+  gap: 12px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.route-auto-icon,
+.gateway-auto-icon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: #5543cb;
+  background: #eeebfb;
+  border: 1px solid #ded5f7;
+  border-radius: 12px;
+}
+
+.is-warning .route-auto-icon,
+.is-warning .gateway-auto-icon {
+  color: #9a6515;
+  background: #fff0cd;
+  border-color: #edd9a6;
+}
+
+.route-auto-banner .eyebrow,
+.gateway-auto-banner .eyebrow {
+  margin: 0 0 3px;
+}
+
+.route-auto-banner h3,
+.gateway-auto-banner h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: -0.01em;
+}
+
+.route-auto-banner p:not(.eyebrow),
+.gateway-auto-banner p:not(.eyebrow) {
+  max-width: 850px;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.7;
+  color: #6d6880;
+}
+
+.route-auto-banner code,
+.gateway-auto-banner code {
+  padding: 1px 4px;
+  font-weight: 650;
+  color: #4938be;
+  background: #eeebfb;
+  border-radius: 4px;
+}
+
+.route-auto-banner .btn,
+.gateway-auto-banner .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .routes-view code {
   font-size: 0.94em;
 }
@@ -4174,6 +4261,19 @@ p {
 .route-compress-tag.is-off {
   color: #716d7e;
   background: #efede9;
+}
+
+.route-default-tag {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 2px 7px;
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 1.5;
+  color: #765307;
+  background: #fff1c9;
+  border-radius: 999px;
 }
 
 .route-alias {
