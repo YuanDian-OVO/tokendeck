@@ -78,15 +78,15 @@ export default function KeysView({
     <div className="view-stack keys-view">
       <header className="page-head">
         <div>
-          <p className="eyebrow">KEY WORKBENCH</p>
-          <h1>密钥工作台</h1>
+          <p className="eyebrow">MODEL ENTRY WORKBENCH</p>
+          <h1>密钥与免费入口</h1>
           <p className="page-desc">
-            所有密钥只在这里以密文落盘。测活与查余额会带着对应密钥向服务商发一次真实请求。
+            自带 API Key 或免登录公共模型都在这里登记；私有密钥只以密文落盘。测活会向服务商发一次真实的小请求。
           </p>
         </div>
         <div className="page-actions">
           <button type="button" className="btn btn-primary" onClick={onAddKey}>
-            <Plus size={17} /> 新增密钥
+            <Plus size={17} /> 添加入口
           </button>
         </div>
       </header>
@@ -142,7 +142,7 @@ export default function KeysView({
           {visibleKeys.length > 0 ? (
             <>
               <p className="result-count">
-                显示 <strong>{visibleKeys.length}</strong> / {state.keys.length} 把密钥
+                显示 <strong>{visibleKeys.length}</strong> / {state.keys.length} 个模型入口
                 {hasActiveFilter ? '（已应用筛选）' : ''}
               </p>
               <section className="key-grid" aria-label="密钥列表">
@@ -198,11 +198,11 @@ export default function KeysView({
         <section className="panel keys-empty-panel">
           <EmptyState
             Icon={KeyRound}
-            title="从第一把 API Key 开始"
-            text="给它起个容易辨认的名字，选好服务商，TokenDeck 会用 Windows DPAPI 加密后写进本机的 vault.json。"
+            title="自带 Key，或先不登录开始"
+            text="选 AI Horde、OVHcloud 或 LLM7 的免登录入口，API Key 留空即可使用公共额度；也可以登记自己的服务商 Key，由 Windows DPAPI 加密保存。"
             action={
               <button type="button" className="btn btn-primary" onClick={onAddKey}>
-                <Plus size={17} /> 登记第一把密钥
+                <Plus size={17} /> 添加第一个模型入口
               </button>
             }
           />
@@ -212,7 +212,7 @@ export default function KeysView({
       <aside className="vault-footnote">
         <ShieldCheck size={18} aria-hidden="true" />
         <p>
-          保险库使用 Windows DPAPI 绑定当前账户，密文不能跨电脑或换账户恢复；换电脑或换账户后需要重新保存密钥。剪贴板里的明文可能被其它程序读取。
+          私有密钥使用 Windows DPAPI 绑定当前账户加密保存，不能跨电脑或换账户恢复；匿名入口不保存私有 Key。公共模型由第三方服务提供，额度、模型清单、限流与数据政策可能变化，TokenDeck 无法保证其持续可用。剪贴板里的明文可能被其它程序读取。
         </p>
       </aside>
     </div>

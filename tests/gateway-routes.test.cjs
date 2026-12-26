@@ -441,7 +441,105 @@ test('attempt metadata sanitizer removes unknown fields and caps the trail', () 
       ok: false,
       httpStatus: 429,
       durationMs: 13,
-      error: 'limited'
+      error: 'limited',
+      compressed: false,
+      contextBeforeChars: null,
+      contextAfterChars: null
     }
   ]);
+});
+
+function longContextFixture() {
+  const messages = [{ role: 'system', content: 'SYSTEM_KEEP: answer briefly.' }];
+  for (let index = 0; index < 5; index += 1) {
+    messages.push({ role: 'user', content: `OLD_USER_${index} ` + 'a'.repeat(700) });
+    messages.push({ role: 'assistant', content: `OLD_ASSISTANT_${index} ` + 'b'.repeat(700) });
+  }
+  messages.push({ role: 'user', content: 'RECENT_KEEP: sixty-eight meters. ' + 'c'.repeat(200) });
+  return messages;
+}
+
+test('failover compresses older context once and sends the recent turns verbatim', async (t) => {
+  const seen = [];
+  const history = longContextFixture();
+  const f = await setup(t, async (url, options) => {
+    const forwarded = JSON.parse(options.body);
+    seen.push({ url, forwarded });
+    return forwarded.model === 'model-one'
+      ? jsonResponse(429, { error: { message: 'busy' } })
+      : success('model-two');
+  });
+  assert.equal(f.route.compressOnFailover, true);
+
+  const response = await chat(f, { model: 'combo:daily', messages: history });
+  assert.equal(response.status, 200);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[0].forwarded.messages, history);
+  assert.equal(JSON.stringify(seen[0].forwarded.messages).length > 7000, true);
+
+  const second = seen[1].forwarded.messages;
+  assert.equal(second[0].role, 'system');
+  assert.equal(second[0].content, 'SYSTEM_KEEP: answer briefly.');
+  const digest = second.find((message) => message.role === 'system' && message.content.startsWith('【TokenDeck 本地上下文摘录】'));
+  assert.ok(digest);
+  assert.equal(second.at(-1).content, history.at(-1).content);
+  assert.equal(JSON.stringify(second).includes(history[1].content), false);
+  assert.equal(JSON.stringify(second).length < JSON.stringify(history).length, true);
+  assert.equal(history.length, 12);
+  assert.equal(JSON.stringify(history).includes('OLD_USER_4'), true);
+
+  const recorded = f.usage.listCalls().find((call) => call.routeName === 'daily');
+  assert.equal(recorded.attempts.length, 2);
+  assert.equal(recorded.attempts[0].compressed, false);
+  assert.equal(recorded.attempts[0].contextBeforeChars, null);
+  assert.equal(recorded.attempts[1].compressed, true);
+  assert.ok(recorded.attempts[1].contextBeforeChars > recorded.attempts[1].contextAfterChars);
+});
+
+test('route setting can disable context compression for failover', async (t) => {
+  const seen = [];
+  const history = longContextFixture();
+  const f = await setup(t, async (url, options) => {
+    const forwarded = JSON.parse(options.body);
+    seen.push(forwarded);
+    return forwarded.model === 'model-one'
+      ? jsonResponse(503, { error: { message: 'unavailable' } })
+      : success('model-two');
+  });
+  f.vault.updateRoute(f.route.id, { compressOnFailover: false });
+  const response = await chat(f, { model: 'combo:daily', messages: history });
+  assert.equal(response.status, 200);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[1].messages, history);
+  const recorded = f.usage.listCalls().find((call) => call.routeName === 'daily');
+  assert.equal(recorded.attempts.every((attempt) => attempt.compressed === false), true);
+});
+
+test('a context-length 400 fails over with a compressed request instead of stopping', async (t) => {
+  const seen = [];
+  const history = longContextFixture();
+  const f = await setup(t, async (url, options) => {
+    const forwarded = JSON.parse(options.body);
+    seen.push(forwarded);
+    if (forwarded.model === 'model-one') {
+      return jsonResponse(400, {
+        error: {
+          message: "This model's maximum context length is 8192 tokens. Please reduce the length of the messages."
+        }
+      });
+    }
+    return success('model-two');
+  });
+
+  const response = await chat(f, { model: 'combo:daily', messages: history });
+  assert.equal(response.status, 200);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[0].messages, history);
+  assert.equal(JSON.stringify(seen[1].messages).length < JSON.stringify(history).length, true);
+  assert.ok(seen[1].messages.some((message) => message.content.startsWith('【TokenDeck 本地上下文摘录】')));
+  const recorded = f.usage.listCalls().find((call) => call.routeName === 'daily');
+  assert.equal(recorded.ok, true);
+  assert.equal(recorded.attempts.length, 2);
+  assert.equal(recorded.attempts[0].httpStatus, 400);
+  assert.equal(recorded.attempts[1].compressed, true);
 });

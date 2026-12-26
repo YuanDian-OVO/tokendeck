@@ -1954,6 +1954,13 @@ p {
   border-radius: 8px;
 }
 
+.keyless-note {
+  margin: -5px 0 0;
+  font-size: 10px;
+  line-height: 1.6;
+  color: #817992;
+}
+
 .key-detail-row {
   display: grid;
   grid-template-columns: 35px minmax(0, 1fr);
@@ -4152,6 +4159,23 @@ p {
   background: #efede9;
 }
 
+.route-compress-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 1.5;
+  color: #584ba9;
+  background: #efecfb;
+  border-radius: 999px;
+}
+
+.route-compress-tag.is-off {
+  color: #716d7e;
+  background: #efede9;
+}
+
 .route-alias {
   display: inline-flex;
   gap: 6px;
@@ -4467,6 +4491,43 @@ p {
   display: block;
   padding: 10px 12px;
   color: #777184;
+}
+
+.route-compression-option {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 11px 12px;
+  cursor: pointer;
+  background: #f8f7ff;
+  border: 1px solid #e5e0f5;
+  border-radius: 12px;
+}
+
+.route-compression-option > input {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: #5b4bc4;
+}
+
+.route-compression-option > span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.route-compression-option strong {
+  font-size: 12px;
+  font-weight: 680;
+  color: #39364e;
+}
+
+.route-compression-option small {
+  font-size: 10px;
+  line-height: 1.6;
+  color: #827b96;
 }
 
 .route-modal .modal-actions {

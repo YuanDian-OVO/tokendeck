@@ -23,7 +23,13 @@ const { testConnectivity } = require('../core/connectivity.cjs');
 const { queryQuota } = require('../core/quota.cjs');
 
 const APP_NAME = 'TokenDeck';
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.3.0';
+// Isolated data directories (tests, portable profiles) must not contend with
+// the user's normal TokenDeck instance for Electron's single-instance lock.
+const dataDirOverride = process.env.TOKENDECK_DATA_DIR
+  ? path.resolve(process.env.TOKENDECK_DATA_DIR)
+  : null;
+if (dataDirOverride) app.setPath('userData', dataDirOverride);
 
 let mainWindow = null;
 let vault = null;
@@ -210,12 +216,22 @@ function registerIpc() {
 
   handle('keys:reveal', async (_event, id) => {
     if (typeof id !== 'string') throw new UserError('缺少密钥 ID。');
-    return { apiKey: decryptStoredKey(id) };
+    const record = vault.getKeyRecord(id);
+    const secret = decryptStoredKey(id);
+    if (getProvider(record.providerId)?.keyless && !secret) {
+      throw new UserError('这个免登录入口使用匿名凭证，没有可显示的 API Key。');
+    }
+    return { apiKey: secret };
   });
 
   handle('keys:copy-secret', async (_event, id) => {
     if (typeof id !== 'string') throw new UserError('缺少密钥 ID。');
-    clipboard.writeText(decryptStoredKey(id));
+    const record = vault.getKeyRecord(id);
+    const secret = decryptStoredKey(id);
+    if (getProvider(record.providerId)?.keyless && !secret) {
+      throw new UserError('这个免登录入口使用匿名凭证，没有可复制的 API Key。');
+    }
+    clipboard.writeText(secret);
     return {};
   });
 
@@ -379,9 +395,7 @@ async function bootstrap() {
   app.setAppUserModelId('com.tokendeck.app');
   Menu.setApplicationMenu(null);
 
-  dataDir = process.env.TOKENDECK_DATA_DIR
-    ? path.resolve(process.env.TOKENDECK_DATA_DIR)
-    : app.getPath('userData');
+  dataDir = dataDirOverride || app.getPath('userData');
   try {
     fs.mkdirSync(dataDir, { recursive: true });
   } catch (error) {

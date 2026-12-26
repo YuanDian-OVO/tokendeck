@@ -2,6 +2,8 @@
 
 const { normalizeApiKey, normalizeBaseUrl, safeSnippet } = require('./security.cjs');
 const { requestText, extractMessage, statusExplanation, HttpTransportError } = require('./http.cjs');
+const { getProvider } = require('./providers.cjs');
+const { upstreamAuthHeaders } = require('./upstream-auth.cjs');
 
 const DEFAULT_CHECK_TIMEOUT_MS = 12000;
 
@@ -57,7 +59,13 @@ async function testConnectivity({
   let normalizedKey;
   let url;
   try {
-    normalizedKey = normalizeApiKey(apiKey);
+    const provider = getProvider(providerId);
+    if (provider && provider.keyless) {
+      const optional = String(apiKey ?? '').trim();
+      normalizedKey = optional ? normalizeApiKey(optional) : '';
+    } else {
+      normalizedKey = normalizeApiKey(apiKey);
+    }
     const chosenModel = chooseCheckModel({ model, models });
     if (!chosenModel) {
       return failed(
@@ -69,9 +77,11 @@ async function testConnectivity({
     const body = JSON.stringify({
       model: chosenModel,
       messages: [{ role: 'user', content: 'Reply with the single word OK.' }],
-      max_tokens: 8,
+      max_tokens: providerId === 'aihorde' ? 16 : 8,
       stream: false
     });
+    const effectiveTimeoutMs =
+      timeoutMs === DEFAULT_CHECK_TIMEOUT_MS && provider && provider.keyless ? 30000 : timeoutMs;
     let response;
     try {
       response = await requestText(
@@ -79,14 +89,14 @@ async function testConnectivity({
         {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${normalizedKey}`,
+            ...upstreamAuthHeaders(providerId, normalizedKey),
             'Content-Type': 'application/json',
             Accept: 'application/json',
-            'User-Agent': 'TokenDeck/0.2.0'
+            'User-Agent': 'TokenDeck/0.3.0'
           },
           body
         },
-        { timeoutMs, fetchImpl }
+        { timeoutMs: effectiveTimeoutMs, fetchImpl }
       );
     } catch (error) {
       if (error instanceof HttpTransportError) {

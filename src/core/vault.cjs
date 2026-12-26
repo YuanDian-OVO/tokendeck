@@ -127,6 +127,7 @@ class VaultStore {
         throw new VaultError('保险库里有无法识别的路由配置，TokenDeck 没有改写 vault.json。');
       }
       if (typeof route.enabled !== 'boolean') route.enabled = true;
+      if (typeof route.compressOnFailover !== 'boolean') route.compressOnFailover = true;
     }
     const hadToken = Boolean(gateway.token);
     this._ensureGatewayToken();
@@ -186,7 +187,8 @@ class VaultStore {
     if (!provider) throw new UserError('未知的服务商预设。');
     const baseUrl = normalizeBaseUrl(data.baseUrl || provider.baseUrl);
     const label = normalizeLabel(data.label, provider.shortName);
-    const apiKey = normalizeApiKey(data.apiKey);
+    const rawApiKey = String(data.apiKey ?? '').trim();
+    const apiKey = provider.keyless ? (rawApiKey ? normalizeApiKey(rawApiKey) : '') : normalizeApiKey(rawApiKey);
     let models = normalizeModels(data.models);
     if (!models.length && provider.defaultModels.length) models = [...provider.defaultModels];
     return { provider, baseUrl, label, apiKey, models };
@@ -229,8 +231,16 @@ class VaultStore {
     return this.state.keys.map((record) => {
       let maskedKey = '••••••••';
       let unreadable = false;
+      let anonymous = false;
+      const provider = getProvider(record.providerId);
       try {
-        maskedKey = maskKey(this._decryptRecord(record));
+        const plaintext = this._decryptRecord(record);
+        if (provider && provider.keyless && !plaintext) {
+          maskedKey = '免登录';
+          anonymous = true;
+        } else {
+          maskedKey = maskKey(plaintext);
+        }
       } catch {
         unreadable = true;
       }
@@ -243,6 +253,8 @@ class VaultStore {
         enabled: record.enabled !== false,
         maskedKey,
         unreadable,
+        keyless: Boolean(provider && provider.keyless),
+        anonymous,
         createdAt: record.createdAt,
         updatedAt: record.updatedAt,
         lastCheck: record.lastCheck || null,
@@ -259,7 +271,11 @@ class VaultStore {
       throw new UserError('当前无法使用 Windows DPAPI，TokenDeck 不会以明文保存密钥。');
     }
     if (this.hasDuplicateSecret({ providerId: provider.id, baseUrl, apiKey })) {
-      throw new UserError('这把 API Key 已经登记在同一个服务商与地址下。');
+      throw new UserError(
+        provider.keyless && !apiKey
+          ? '这个免登录入口已经登记在相同服务商与地址下。'
+          : '这把 API Key 已经登记在同一个服务商与地址下。'
+      );
     }
     this._checkModelsAgainstRoutes(models);
     const now = this._isoNow();
@@ -321,16 +337,38 @@ class VaultStore {
     if (patch.models !== undefined) nextModels = normalizeModels(patch.models);
     if (patch.models !== undefined) this._checkModelsAgainstRoutes(nextModels);
 
+    const previousProvider = getProvider(record.providerId);
+    const suppliedKey = patch.apiKey === undefined ? '' : String(patch.apiKey).trim();
+    let currentPlaintext = null;
+    try {
+      currentPlaintext = this._decryptRecord(record);
+    } catch {
+      currentPlaintext = null;
+    }
     let secretChanged = false;
     let nextEnvelope = record.secret;
-    if (patch.apiKey !== undefined && String(patch.apiKey).trim() !== '') {
-      const apiKey = normalizeApiKey(patch.apiKey);
+    let nextPlaintext = currentPlaintext;
+    if (suppliedKey !== '') {
+      const apiKey = normalizeApiKey(suppliedKey);
       try {
         nextEnvelope = this.secretBox.encrypt(apiKey);
       } catch (error) {
         throw new UserError(`加密失败，密钥没有保存：${error.message}`);
       }
       secretChanged = true;
+      nextPlaintext = apiKey;
+    } else if (provider.keyless && (nextProviderId !== record.providerId || currentPlaintext === null)) {
+      // Switching to a keyless preset with an empty field means using its
+      // anonymous entry; never carry a previous provider's credential over.
+      try {
+        nextEnvelope = this.secretBox.encrypt('');
+      } catch (error) {
+        throw new UserError(`保持匿名入口失败：${error.message}`);
+      }
+      secretChanged = true;
+      nextPlaintext = '';
+    } else if (!provider.keyless && previousProvider?.keyless && (!currentPlaintext || !suppliedKey)) {
+      throw new UserError('这个服务商需要 API Key，请填写后再保存。');
     }
 
     const connectionChanged =
@@ -338,24 +376,22 @@ class VaultStore {
       nextBaseUrl !== oldSnapshot.baseUrl ||
       secretChanged;
 
-    if (connectionChanged && secretChanged) {
-      // Reject an exact duplicate under the new provider/base pair.
-      let newSecret;
-      try {
-        newSecret = this.secretBox.decrypt(nextEnvelope);
-      } catch {
-        newSecret = null;
-      }
+    if (connectionChanged && nextPlaintext !== null) {
+      // Reject an exact duplicate credential (including the empty anonymous
+      // credential) under the resulting provider/base pair.
       if (
-        newSecret &&
         this.hasDuplicateSecret({
           providerId: nextProviderId,
           baseUrl: nextBaseUrl,
-          apiKey: newSecret,
+          apiKey: nextPlaintext,
           ignoreId: id
         })
       ) {
-        throw new UserError('这把 API Key 已经登记在同一个服务商与地址下。');
+        throw new UserError(
+          provider.keyless && !nextPlaintext
+            ? '这个免登录入口已经登记在相同服务商与地址下。'
+            : '这把 API Key 已经登记在同一个服务商与地址下。'
+        );
       }
     }
 
@@ -462,6 +498,7 @@ class VaultStore {
       name,
       steps,
       enabled: input.enabled !== false,
+      compressOnFailover: input.compressOnFailover !== false,
       createdAt: now,
       updatedAt: now
     };
@@ -480,6 +517,9 @@ class VaultStore {
     route.name = name;
     route.steps = steps;
     if (patch.enabled !== undefined) route.enabled = Boolean(patch.enabled);
+    if (patch.compressOnFailover !== undefined) {
+      route.compressOnFailover = patch.compressOnFailover !== false;
+    }
     route.updatedAt = this._isoNow();
     this._save();
     return clone(route);

@@ -26,7 +26,16 @@ function sanitizeAttempts(input) {
     httpStatus: attempt && Number.isInteger(attempt.httpStatus) ? attempt.httpStatus : null,
     durationMs:
       attempt && Number.isFinite(attempt.durationMs) ? Math.max(0, Math.round(attempt.durationMs)) : null,
-    error: attempt && attempt.error ? String(attempt.error).slice(0, 220) : null
+    error: attempt && attempt.error ? String(attempt.error).slice(0, 220) : null,
+    compressed: Boolean(attempt && attempt.compressed),
+    contextBeforeChars:
+      attempt && Number.isFinite(attempt.contextBeforeChars)
+        ? Math.max(0, Math.round(attempt.contextBeforeChars))
+        : null,
+    contextAfterChars:
+      attempt && Number.isFinite(attempt.contextAfterChars)
+        ? Math.max(0, Math.round(attempt.contextAfterChars))
+        : null
   }));
 }
 

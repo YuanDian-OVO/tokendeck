@@ -66,6 +66,38 @@ function buildDemoState() {
 
   const keys = [
     {
+      id: 'demo-aihorde',
+      providerId: 'aihorde',
+      label: 'AI Horde 免登录',
+      baseUrl: 'https://oai.aihorde.net/v1',
+      models: ['koboldcpp/Llama-3.2-3B-Instruct'],
+      enabled: true,
+      maskedKey: '免登录',
+      unreadable: false,
+      keyless: true,
+      anonymous: true,
+      createdAt: iso(days(3)),
+      updatedAt: iso(hours(1)),
+      lastCheck: checkOk('koboldcpp/Llama-3.2-3B-Instruct', 'aihorde', minutes(40)),
+      lastQuota: null
+    },
+    {
+      id: 'demo-llm7',
+      providerId: 'llm7',
+      label: 'LLM7 匿名备用',
+      baseUrl: 'https://api.llm7.io/v1',
+      models: ['gpt-oss:20b'],
+      enabled: true,
+      maskedKey: '免登录',
+      unreadable: false,
+      keyless: true,
+      anonymous: true,
+      createdAt: iso(days(2)),
+      updatedAt: iso(hours(1)),
+      lastCheck: null,
+      lastQuota: null
+    },
+    {
       id: 'demo-deepseek',
       providerId: 'deepseek',
       label: 'DeepSeek 主力',
@@ -143,6 +175,19 @@ function buildDemoState() {
       error: null,
       attempts: [
         {
+          keyId: 'demo-aihorde',
+          keyLabel: 'AI Horde 免登录',
+          providerId: 'aihorde',
+          model: 'koboldcpp/Llama-3.2-3B-Instruct',
+          ok: false,
+          httpStatus: 429,
+          durationMs: 240,
+          error: 'Rate limit exceeded',
+          compressed: false,
+          contextBeforeChars: 12680,
+          contextAfterChars: null
+        },
+        {
           keyId: 'demo-deepseek',
           keyLabel: 'DeepSeek 主力',
           providerId: 'deepseek',
@@ -150,7 +195,10 @@ function buildDemoState() {
           ok: false,
           httpStatus: 429,
           durationMs: 286,
-          error: 'Rate limit exceeded'
+          error: 'temporarily unavailable',
+          compressed: true,
+          contextBeforeChars: 12680,
+          contextAfterChars: 2740
         },
         {
           keyId: 'demo-moonshot',
@@ -160,7 +208,10 @@ function buildDemoState() {
           ok: true,
           httpStatus: 200,
           durationMs: 1510,
-          error: null
+          error: null,
+          compressed: true,
+          contextBeforeChars: 12680,
+          contextAfterChars: 2740
         }
       ]
     },
@@ -228,7 +279,7 @@ function buildDemoState() {
   return {
     app: {
       name: 'TokenDeck',
-      version: '0.2.0',
+      version: '0.3.0',
       platform: 'win32',
       dataDir: 'C:\\Users\\you\\AppData\\Roaming\\TokenDeck',
       dpapiAvailable: true,
@@ -242,11 +293,12 @@ function buildDemoState() {
         id: 'demo-route-daily',
         name: 'daily',
         steps: [
+          { keyId: 'demo-aihorde', model: 'koboldcpp/Llama-3.2-3B-Instruct' },
           { keyId: 'demo-deepseek', model: 'deepseek-chat' },
-          { keyId: 'demo-moonshot', model: 'kimi-k2.5' },
-          { keyId: 'demo-siliconflow', model: 'tencent/Hunyuan-MT-7B' }
+          { keyId: 'demo-moonshot', model: 'kimi-k2.5' }
         ],
         enabled: true,
+        compressOnFailover: true,
         createdAt: iso(days(6)),
         updatedAt: iso(hours(1))
       },
@@ -258,6 +310,7 @@ function buildDemoState() {
           { keyId: 'demo-moonshot', model: 'kimi-k2-turbo' }
         ],
         enabled: false,
+        compressOnFailover: false,
         createdAt: iso(days(5)),
         updatedAt: iso(days(1))
       }
@@ -434,7 +487,7 @@ async function main() {
 
     await page.evaluate(() => { window.location.hash = '#keys'; });
     await page.waitForFunction(() => document.title.startsWith('密钥工作台'));
-    await page.getByRole('button', { name: '新增密钥' }).first().click();
+    await page.getByRole('button', { name: '添加入口' }).first().click();
     await page.waitForSelector('.key-modal');
     await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(outDir, 'key-form.png') });

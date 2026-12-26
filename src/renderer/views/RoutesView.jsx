@@ -44,6 +44,9 @@ function RouteFormModal({ mode, route, initialName = '', keys, providers, api, o
       ? route.steps.map((step) => ({ keyId: step.keyId, model: step.model }))
       : [newStep(keys)]
   );
+  const [compressOnFailover, setCompressOnFailover] = useState(
+    isEdit ? route.compressOnFailover !== false : true
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const keysById = useMemo(() => new Map(keys.map((key) => [key.id, key])), [keys]);
@@ -116,7 +119,8 @@ function RouteFormModal({ mode, route, initialName = '', keys, providers, api, o
     setError('');
     const payload = {
       name: name.trim(),
-      steps: steps.map((step) => ({ keyId: step.keyId, model: step.model }))
+      steps: steps.map((step) => ({ keyId: step.keyId, model: step.model })),
+      compressOnFailover
     };
     try {
       const result = isEdit
@@ -191,7 +195,7 @@ function RouteFormModal({ mode, route, initialName = '', keys, providers, api, o
           <div className="route-editor-head">
             <div>
               <strong>候选线路 · 从上到下尝试</strong>
-              <small>每段绑定一把密钥和它已登记的一个模型；同一条路由不能重复同一组合。</small>
+              <small>每段绑定一把密钥（或它的免登录入口）和已登记的一个模型；同一条路由不能重复同一组合。</small>
             </div>
             <button
               type="button"
@@ -296,10 +300,28 @@ function RouteFormModal({ mode, route, initialName = '', keys, providers, api, o
             })}
           </div>
 
+          <label className="route-compression-option">
+            <input
+              type="checkbox"
+              checked={compressOnFailover}
+              onChange={(event) => {
+                setCompressOnFailover(event.target.checked);
+                clearError();
+              }}
+              disabled={saving}
+            />
+            <span>
+              <strong>切换模型时压缩较早的上下文</strong>
+              <small>
+                只在换线时直接做本地抽取式摘要，不额外调用模型，尽量保留系统提示与最近消息。摘要只存在本次请求内存中并随下一次请求发出，不写入调用记录；关闭后原样换线。
+              </small>
+            </span>
+          </label>
+
           <div className="provider-note route-modal-note">
             <span>
               仅在尚未向客户端提交正文前切换。上游 429、5xx、部分鉴权/配置状态、网络错误和上游错误响应可触发；
-              400 等请求参数错误不切换。失败过的候选会冷却 30 秒并降低优先级，不会永久禁用。
+              普通 400 等请求参数错误不切换；上下文超限的 400 / 413 / 422 会在还有后备时换线。失败过的候选会冷却 30 秒并降低优先级，不会永久禁用。
             </span>
           </div>
 
@@ -382,7 +404,7 @@ export default function RoutesView({ state, showToast, goKeys }) {
           <p className="eyebrow">ORDERED FAILOVER</p>
           <h1>组合路由</h1>
           <p className="page-desc">
-            给几把密钥的模型排好先后顺序，用 <code>model: combo:名称</code> 调用的请求会在失败时自动尝试下一段。
+            把自带 Key 或免登录的模型排好先后顺序，用 <code>model: combo:名称</code> 调用的请求会在失败或上下文超限时自动尝试下一段。
             这是显式选择加入的故障转移，直接写模型名的请求保持原有行为。
           </p>
         </div>
@@ -392,7 +414,7 @@ export default function RoutesView({ state, showToast, goKeys }) {
             className="btn btn-primary"
             onClick={openAdd}
             disabled={!canCreate}
-            title={canCreate ? '' : '请先到密钥工作台登记至少一个模型'}
+            title={canCreate ? '' : '请先到密钥工作台登记至少一个带模型的入口'}
           >
             <Plus size={17} /> 新增路由
           </button>
@@ -432,11 +454,11 @@ export default function RoutesView({ state, showToast, goKeys }) {
         <section className="panel routes-empty-panel">
           <EmptyState
             Icon={GitBranch}
-            title={canCreate ? '还没有组合路由' : '先登记一把带模型的密钥'}
+            title={canCreate ? '还没有组合路由' : '先登记一个带模型的入口'}
             text={
               canCreate
-                ? '例如把主力模型放第一段、备用服务商的兼容模型放第二段。同一个请求用 combo:名称 调用；普通模型名仍然直连。'
-                : '组合路由的每一段都需要绑定密钥中已登记的模型。请先去密钥工作台新增密钥并填写模型 ID。'
+                ? '例如首选一个会用完额度的免费模型，再放一个可用备用模型。同一个请求用 combo:名称 调用；普通模型名仍然直连。'
+                : '组合路由的每一段都需要绑定一个已登记的模型；入口可以自带 Key，也可以是免登录公共 API。请先去密钥工作台新增入口。'
             }
             action={
               canCreate ? (
@@ -454,9 +476,9 @@ export default function RoutesView({ state, showToast, goKeys }) {
             <span>model</span>
             <code>combo:daily</code>
             <ArrowDown size={14} />
-            <span className="route-example-step">01 主力密钥 · 主力模型</span>
+            <span className="route-example-step">01 首选入口 · 模型</span>
             <ArrowDown size={14} />
-            <span className="route-example-step">02 备用密钥 · 兼容备用模型</span>
+            <span className="route-example-step">02 备用入口 · 下一步模型</span>
           </div>
         </section>
       ) : (
@@ -487,6 +509,9 @@ export default function RoutesView({ state, showToast, goKeys }) {
                         <h3>{route.name}</h3>
                         <span className={cx('route-state-tag', usable ? 'is-ready' : route.enabled ? 'is-error' : 'is-off')}>
                           {usable ? '已生效' : route.enabled ? '无可用线路' : '已停用'}
+                        </span>
+                        <span className={cx('route-compress-tag', route.compressOnFailover === false && 'is-off')}>
+                          换线压缩 {route.compressOnFailover === false ? '关' : '开'}
                         </span>
                       </div>
                       <button
@@ -597,8 +622,8 @@ export default function RoutesView({ state, showToast, goKeys }) {
         <div>
           <strong>先了解边界，再依赖它</strong>
           <p>
-            这是按顺序的故障转移，不是并发负载均衡，也不保证换一个模型就能完成原来任务。每段使用自己的真实 API Key，
-            失败前的请求可能已被上游计费；切换成功也不代表原服务商没有产生用量。调用尝试记录只保存密钥标签、模型、状态、耗时和截短错误，不保存提示词或回复正文。
+            这是按顺序的故障转移，不是并发负载均衡，也不保证换一个模型就能完成原来任务。每段可以使用自己的 API Key，也可以使用免登录公共入口；
+            失败前的请求可能已被上游计费；切换成功也不代表原服务商没有产生用量。开启换线压缩后，较早对话的摘录会随下一次请求发给你选择的后备服务商，对话内容仍应视为会发送给所选服务商。调用尝试记录不保存提示词或回复正文。
           </p>
         </div>
       </aside>

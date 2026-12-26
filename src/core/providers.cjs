@@ -200,6 +200,60 @@ const PROVIDERS = Object.freeze([
     balanceHint: '该服务商暂未接入统一的余额查询适配器。'
   },
   {
+    id: 'aihorde',
+    name: 'AI Horde（OpenAI 兼容）',
+    shortName: 'AI Horde',
+    mark: 'AH',
+    color: '#b5533c',
+    region: '海外',
+    kind: 'community',
+    baseUrl: 'https://oai.aihorde.net/v1',
+    defaultModels: ['koboldcpp/Llama-3.2-3B-Instruct'],
+    keyUrl: 'https://aihorde.net/register',
+    docsUrl: 'https://github.com/Haidra-Org/AI-Horde/blob/main/docs/how-to/send_chat_completions.md',
+    note: '免登录 · 志愿者公共队列；匿名优先级低，速度与可用模型随在线节点变化。可留空 Key 匿名调用，也可粘贴注册账号的 Key。',
+    keyless: true,
+    balance: null,
+    balanceLabel: '',
+    balanceHint: '公共队列没有统一余额；可用性取决于在线志愿者与队列长度。'
+  },
+  {
+    id: 'ovhcloud',
+    name: 'OVHcloud AI Endpoints',
+    shortName: 'OVH AI',
+    mark: 'OV',
+    color: '#1266c4',
+    region: '海外',
+    kind: 'community',
+    baseUrl: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1',
+    defaultModels: ['gpt-oss-120b', 'gpt-oss-20b', 'Mistral-Small-3.2-24B-Instruct-2506'],
+    keyUrl: '',
+    docsUrl: 'https://docs.ovhcloud.com/en/public-cloud/ai-endpoints/',
+    note: '免登录体验入口 · 匿名请求共享限流；模型目录和额度由 OVHcloud 随时调整，可留空 Key 或填写自己的访问令牌。',
+    keyless: true,
+    balance: null,
+    balanceLabel: '',
+    balanceHint: '匿名体验入口没有统一余额查询；频繁调用可能返回限流。'
+  },
+  {
+    id: 'llm7',
+    name: 'LLM7.io',
+    shortName: 'LLM7',
+    mark: 'L7',
+    color: '#c56a16',
+    region: '海外',
+    kind: 'community',
+    baseUrl: 'https://api.llm7.io/v1',
+    defaultModels: ['gpt-oss:20b', 'gpt-oss:120b', 'mistral-Nemo-Instruct-2407'],
+    keyUrl: 'https://llm7.io',
+    docsUrl: 'https://llm7.io',
+    note: '免登录 · 公共免费额度；匿名请求可能被限流或耗尽，模型列表会变化。可留空 Key 或填写自己的令牌。',
+    keyless: true,
+    balance: null,
+    balanceLabel: '',
+    balanceHint: '公共免费额度没有统一余额查询；匿名额度可能被其他请求耗尽。'
+  },
+  {
     id: 'custom',
     name: '自定义（OpenAI 兼容）',
     shortName: '自定义',
@@ -227,6 +281,7 @@ function getProvider(id) {
 function providerView(provider) {
   return {
     ...provider,
+    keyless: Boolean(provider.keyless),
     hasBalance: Boolean(provider.balance)
   };
 }

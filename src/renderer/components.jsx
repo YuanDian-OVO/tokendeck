@@ -75,6 +75,7 @@ export function KeyCard({
   const checkBusy = Boolean(busy[`check:${item.id}`]);
   const quotaBusy = Boolean(busy[`quota:${item.id}`]);
   const toggleBusy = Boolean(busy[`toggle:${item.id}`]);
+  const isAnonymous = Boolean(item.anonymous);
 
   useEffect(() => {
     return () => clearTimeout(hideTimer.current);
@@ -197,26 +198,36 @@ export function KeyCard({
       </header>
 
       <div className="secret-row">
-        <code className={cx('secret-value', revealed && 'revealed')}>{revealed ?? item.maskedKey}</code>
-        <button
-          type="button"
-          className="icon-button"
-          onClick={handleReveal}
-          title={revealed ? '隐藏密钥（30 秒后会自动隐藏）' : '显示密钥（30 秒后自动隐藏）'}
-          aria-label={revealed ? '隐藏密钥' : '显示密钥'}
-        >
-          {revealed ? <EyeOff size={16} /> : <Eye size={16} />}
-        </button>
-        <button
-          type="button"
-          className="icon-button"
-          onClick={handleCopy}
-          title="复制明文密钥"
-          aria-label="复制明文密钥"
-        >
-          <Copy size={16} />
-        </button>
+        <code className={cx('secret-value', revealed && 'revealed')}>
+          {isAnonymous ? '免登录 · 匿名使用' : revealed ?? item.maskedKey}
+        </code>
+        {isAnonymous ? null : (
+          <>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={handleReveal}
+              title={revealed ? '隐藏密钥（30 秒后会自动隐藏）' : '显示密钥（30 秒后自动隐藏）'}
+              aria-label={revealed ? '隐藏密钥' : '显示密钥'}
+            >
+              {revealed ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={handleCopy}
+              title="复制明文密钥"
+              aria-label="复制明文密钥"
+            >
+              <Copy size={16} />
+            </button>
+          </>
+        )}
       </div>
+
+      {item.keyless ? (
+        <p className="keyless-note">{provider?.note || '免登录公共入口；匿名额度和模型由服务商控制。'}</p>
+      ) : null}
 
       {item.unreadable ? (
         <div className="inline-warning">
@@ -316,6 +327,7 @@ export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }
   const isEdit = mode === 'edit';
   const startProvider =
     providers.find((provider) => provider.id === (isEdit ? initial.providerId : initial?.providerId)) ||
+    (!isEdit && providers.find((provider) => provider.keyless)) ||
     providers[0];
   const [form, setForm] = useState(() => ({
     providerId: startProvider.id,
@@ -336,7 +348,8 @@ export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const provider = providers.find((entry) => entry.id === form.providerId) || providers[0];
-  const title = isEdit ? '编辑密钥' : '登记新密钥';
+  const isKeylessProvider = Boolean(provider?.keyless);
+  const title = isEdit ? '编辑入口' : '登记新入口';
 
   useEffect(() => {
     function handleKeyDown(event) {
@@ -386,7 +399,15 @@ export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }
         ? await api.updateKey(initial.id, payload)
         : await api.addKey(payload);
       unwrapResult(result, '保存失败。');
-      onSaved(isEdit ? '密钥已更新并保持加密。' : '密钥已加密保存到本地保险库。');
+      onSaved(
+        isKeylessProvider
+          ? isEdit
+            ? '入口已更新。'
+            : '免登录入口已保存到本机。'
+          : isEdit
+            ? '密钥已更新并保持加密。'
+            : '密钥已加密保存到本地保险库。'
+      );
     } catch (submitError) {
       setError(submitError.message || '保存失败，请稍后再试。');
       setSaving(false);
@@ -431,7 +452,7 @@ export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }
               <select value={form.providerId} onChange={handleProviderChange} disabled={saving}>
                 {providers.map((entry) => (
                   <option value={entry.id} key={entry.id}>
-                    {entry.name} · {entry.region}
+                    {entry.name} · {entry.keyless ? '免登录可用' : entry.region}
                   </option>
                 ))}
               </select>
@@ -466,19 +487,32 @@ export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }
           <label className="field">
             <span>
               API Key
-              {isEdit ? <em> · 留空则保留已保存的密钥</em> : null}
+              {isKeylessProvider ? '（可选）' : ''}
+              {isEdit
+                ? isKeylessProvider
+                  ? ' · 留空保留当前凭证'
+                  : ' · 留空则保留已保存的密钥'
+                : null}
             </span>
             <div className="secret-field">
               <input
                 type={showKey ? 'text' : 'password'}
                 value={form.apiKey}
                 onChange={(event) => updateField('apiKey', event.target.value)}
-                placeholder={isEdit ? '已加密保存；如需更换再粘贴新的 Key' : '粘贴 API Key'}
+                 placeholder={
+                   isKeylessProvider
+                     ? isEdit
+                       ? '留空保留当前凭证；也可以换用自己的 Key'
+                       : '可留空，免登录直接使用公共额度'
+                     : isEdit
+                       ? '已加密保存；如需更换再粘贴新的 Key'
+                       : '粘贴 API Key'
+                 }
                 autoComplete="off"
                 autoCapitalize="off"
                 spellCheck={false}
                 disabled={saving}
-                required={!isEdit}
+                 required={!isEdit && !isKeylessProvider}
               />
               <button
                 type="button"
@@ -492,7 +526,9 @@ export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }
             </div>
             <small>
               <Lock size={12} />
-              保存时使用 Windows DPAPI 加密；已保存的明文不会再回到这个表单。
+              {isKeylessProvider
+                ? '留空时使用服务商的匿名方式；填入自己的 Key 时使用 Windows DPAPI 加密保存。'
+                : '保存时使用 Windows DPAPI 加密；已保存的明文不会再回到这个表单。'}
             </small>
           </label>
 
@@ -511,7 +547,7 @@ export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }
 
           <div className="provider-note">
             <span>{provider?.note || 'OpenAI 兼容接口'}</span>
-            {provider?.balance ? <b>支持余额查询</b> : null}
+            {provider?.keyless ? <b>免登录可用</b> : provider?.balance ? <b>支持余额查询</b> : null}
           </div>
 
           <footer className="modal-actions">

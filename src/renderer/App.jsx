@@ -228,14 +228,14 @@ export default function App() {
   function requestDelete(item) {
     setConfirm({
       title: `删除「${item.label}」？`,
-      message: '这会从本机保险库中删除这把密钥的密文，以及它已有的测活和余额快照。',
+      message: '这会从本机保险库中删除这个入口的本地凭证，以及它已有的测活和余额快照。',
       detail: '不会在上游服务商处吊销或删除这把 API Key；需要的话请自行去服务商控制台处理。',
-      confirmLabel: '删除密钥',
+      confirmLabel: '删除入口',
       tone: 'danger',
       onConfirm: async () => {
         const result = await window.tokenDeck.removeKey(item.id);
         unwrapResult(result, '删除密钥失败。');
-        showToast('密钥已从本地保险库删除。');
+        showToast('入口已从本地保险库删除。');
       }
     });
   }
@@ -363,7 +363,7 @@ export default function App() {
               <WifiOff size={13} /> 零遥测
             </span>
             <button type="button" className="btn btn-primary btn-small" onClick={() => openAddKey()}>
-              <Plus size={15} /> 新增密钥
+              <Plus size={15} /> 添加入口
             </button>
           </div>
         </header>

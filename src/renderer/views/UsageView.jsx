@@ -363,6 +363,9 @@ export default function UsageView({ state, goKeys, showToast }) {
                                       <span className="call-attempt-meta">
                                         {attempt.httpStatus ? `HTTP ${attempt.httpStatus}` : '无 HTTP 状态'}
                                         {attempt.durationMs === null ? '' : ` · ${formatDuration(attempt.durationMs)}`}
+                                        {attempt.compressed
+                                          ? ` · 压缩 ${formatNumber(attempt.contextBeforeChars || 0)} → ${formatNumber(attempt.contextAfterChars || 0)} 字符`
+                                          : ''}
                                       </span>
                                       <span className="call-attempt-error" title={attempt.error || ''}>
                                         {attempt.ok ? '上游已返回成功响应' : attempt.error || '未记录失败原因'}

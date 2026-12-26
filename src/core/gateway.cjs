@@ -2,9 +2,11 @@
 
 const http = require('node:http');
 const crypto = require('node:crypto');
-const { normalizeApiKey, safeSnippet, redactSecret } = require('./security.cjs');
+const { safeSnippet, redactSecret } = require('./security.cjs');
 const { buildChatUrl } = require('./connectivity.cjs');
 const { HttpTransportError } = require('./http.cjs');
+const { upstreamAuthHeaders } = require('./upstream-auth.cjs');
+const { compressMessagesForFailover, contextLengthError } = require('./context-compression.cjs');
 const {
   ROUTE_PREFIX,
   routeAlias,
@@ -16,8 +18,9 @@ const {
 const GATEWAY_HOST = '127.0.0.1';
 const GATEWAY_MAX_BODY_BYTES = 1024 * 1024;
 const GATEWAY_HEADER_TIMEOUT_MS = 180000;
-const GATEWAY_VERSION = '0.2.0';
+const GATEWAY_VERSION = '0.3.0';
 const GATEWAY_FAILOVER_COOLDOWN_MS = 30000;
+const GATEWAY_USER_AGENT = `TokenDeck/${GATEWAY_VERSION}`;
 
 class GatewayHttpError extends Error {
   constructor(status, message, code = null) {
@@ -574,8 +577,10 @@ class GatewayServer {
     }
 
     let secret;
+    let authHeaders;
     try {
-      secret = normalizeApiKey(this.vault.getKeySecret(record.id));
+      secret = this.vault.getKeySecret(record.id);
+      authHeaders = upstreamAuthHeaders(record.providerId, secret);
     } catch {
       writeError(res, 500, '无法解密所选密钥。请在密钥工作台重新保存它或检查 Windows 账户。', 'gateway_error', 'key_unreadable');
       return;
@@ -584,10 +589,10 @@ class GatewayServer {
     const upstreamUrl = buildChatUrl(record.baseUrl);
     const stream = body.stream === true;
     const upstreamHeaders = {
-      Authorization: `Bearer ${secret}`,
+      ...authHeaders,
       'Content-Type': 'application/json',
       Accept: stream ? 'text/event-stream' : 'application/json',
-      'User-Agent': 'TokenDeck/0.2.0',
+      'User-Agent': GATEWAY_USER_AGENT,
       'X-Title': 'TokenDeck'
     };
     const upstreamBody = JSON.stringify(body);
@@ -843,6 +848,11 @@ class GatewayServer {
     let lastFailure = null;
     let recorded = false;
     let clientClosed = false;
+    const compressOnFailover = route.compressOnFailover !== false;
+    let forwardedBody = body;
+    let compressionChecked = false;
+    let compressionResult = null;
+    let attemptCompression = null;
     const onClientClose = () => {
       if (!res.writableEnded) clientClosed = true;
     };
@@ -857,7 +867,10 @@ class GatewayServer {
         ok: fields.ok === true,
         httpStatus: fields.httpStatus === undefined ? null : fields.httpStatus,
         durationMs: Math.max(0, Math.round(this.now() - attemptStarted)),
-        error: fields.error || null
+        error: fields.error || null,
+        compressed: Boolean(attemptCompression),
+        contextBeforeChars: attemptCompression ? attemptCompression.beforeChars : null,
+        contextAfterChars: attemptCompression ? attemptCompression.afterChars : null
       };
       attempts.push(attempt);
       return attempt;
@@ -896,9 +909,27 @@ class GatewayServer {
         const candidate = ordered[index];
         lastCandidate = candidate;
         const attemptStarted = this.now();
+        attemptCompression = null;
+        if (index > 0 && compressOnFailover && !compressionChecked) {
+          compressionChecked = true;
+          try {
+            const result = compressMessagesForFailover(body.messages);
+            if (result.compressed) {
+              compressionResult = result;
+              forwardedBody = { ...body, messages: result.messages };
+            }
+          } catch {
+            // Compression is an optimization. A malformed edge-case request
+            // must still be allowed to fail over with its original body.
+            compressionResult = null;
+          }
+        }
+        const attemptUsesCompression = Boolean(compressionResult && forwardedBody !== body);
         let secret;
+        let authHeaders;
         try {
-          secret = normalizeApiKey(this.vault.getKeySecret(candidate.keyId));
+          secret = this.vault.getKeySecret(candidate.keyId);
+          authHeaders = upstreamAuthHeaders(candidate.providerId, secret);
         } catch {
           const message = '无法解密所选密钥。请在密钥工作台重新保存它或检查 Windows 账户。';
           pushAttempt(candidate, attemptStarted, {
@@ -913,13 +944,14 @@ class GatewayServer {
 
         const upstreamUrl = buildChatUrl(candidate.baseUrl);
         const upstreamHeaders = {
-          Authorization: `Bearer ${secret}`,
+          ...authHeaders,
           'Content-Type': 'application/json',
           Accept: stream ? 'text/event-stream' : 'application/json',
-        'User-Agent': 'TokenDeck/0.2.0',
+          'User-Agent': GATEWAY_USER_AGENT,
           'X-Title': 'TokenDeck'
         };
-        const upstreamBody = JSON.stringify({ ...body, model: candidate.model });
+        attemptCompression = attemptUsesCompression ? compressionResult : null;
+        const upstreamBody = JSON.stringify({ ...forwardedBody, model: candidate.model });
         const controller = new AbortController();
         let timedOut = false;
         const timer = setTimeout(() => {
@@ -1048,6 +1080,15 @@ class GatewayServer {
           if (isFailoverStatus(upstream.status)) {
             this._coolDownCandidate(candidate);
             if (index + 1 < ordered.length && !clientClosed) continue;
+          }
+          if (
+            contextLengthError(upstream.status, `${attemptMessage}\n${finalText}`) &&
+            index + 1 < ordered.length &&
+            !clientClosed
+          ) {
+            // This candidate's context window was too small for this request.
+            // Do not cool it down for other, shorter conversations; move on.
+            continue;
           }
           break;
         }

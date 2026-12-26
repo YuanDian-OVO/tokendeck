@@ -13,6 +13,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
+const net = require('node:net');
 const path = require('node:path');
 const { _electron: electron } = require('playwright-core');
 const electronPath = require('electron');
@@ -25,6 +26,17 @@ const keyLabel = 'E2E 临时密钥';
 const primaryModel = 'e2e-model';
 const backupModel = 'e2e-backup-model';
 const routeName = 'daily';
+
+async function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close((error) => (error ? reject(error) : resolve(port)));
+    });
+  });
+}
 
 function startMockUpstream() {
   const requests = [];
@@ -110,6 +122,19 @@ async function waitForClipboard(electronApp, timeoutMs = 3000) {
 async function main() {
   fs.rmSync(profileDir, { recursive: true, force: true });
   fs.mkdirSync(profileDir, { recursive: true });
+  // A developer or the packaged app may already own the default gateway port.
+  // This profile has no user data yet, so choose a free port and let the real
+  // DPAPI code generate the gateway token when TokenDeck starts.
+  const testGatewayPort = await findFreePort();
+  fs.writeFileSync(
+    path.join(profileDir, 'vault.json'),
+    JSON.stringify({
+      version: 1,
+      keys: [],
+      routes: [],
+      settings: { gateway: { enabled: true, port: testGatewayPort, token: null } }
+    })
+  );
 
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -140,7 +165,11 @@ async function main() {
     assert.equal(initial.app.dpapiAvailable, true, 'Windows DPAPI should be available in Electron');
     assert.equal(initial.app.platform, 'win32');
     assert.equal(initial.keys.length, 0, 'the e2e profile should start empty');
-    assert.equal(initial.gateway.running, true, 'the fresh profile gateway should be listening');
+    assert.equal(
+      initial.gateway.running,
+      true,
+      `the fresh profile gateway should be listening: ${JSON.stringify(initial.gateway)}`
+    );
     assert.equal(initial.gateway.host, '127.0.0.1');
 
     // 1) Create a synthetic key entirely through the UI.
