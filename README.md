@@ -8,7 +8,7 @@ TokenDeck 是一个面向 Windows 的本地优先（local-first）API Key 工作
 
 ## 下载（v0.1.0）
 
-[GitHub Release v0.1.0](https://github.com/YuanDian-OVO/tokendeck/releases/tag/v0.1.0) 提供 `TokenDeck-0.1.0-win32-x64-unsigned.zip`（158,709,330 bytes）。它是**未签名**的 Windows x64 应用目录包；解压到普通用户目录后运行 `TokenDeck.exe`，不是安装器，首次运行可能触发 SmartScreen。SHA-256：`3C1D547F4CD02263CF81F042F935464474A578A06128B9129C0FA70669685C75`。完整说明和校验方法见 [v0.1.0 发布说明](docs/RELEASE_NOTES_v0.1.0.md)。
+[GitHub Release v0.1.0](https://github.com/YuanDian-OVO/tokendeck/releases/tag/v0.1.0) 提供 `TokenDeck-0.1.0-win32-x64-unsigned.zip`（158,702,324 bytes）。它是**未签名**的 Windows x64 应用目录包；解压到普通用户目录后运行 `TokenDeck.exe`，不是安装器，首次运行可能触发 SmartScreen。SHA-256：`45634A01556322B0E70DAE5D1FAF169708CB2CDCCB0B73983ED39E3A7C4C78B2`。完整说明和校验方法见 [v0.1.0 发布说明](docs/RELEASE_NOTES_v0.1.0.md)。
 
 ![TokenDeck 总览界面（合成演示数据，不是 Electron 实机截图）](docs/screenshots/overview.png)
 
@@ -99,7 +99,7 @@ npm run ui:preview     # 无头 Edge + 合成数据重新生成 docs/screenshots
 
 - `npm run test:e2e`（源码版与打包版）现在会：经 UI 新增合成密钥 → 校验 `dpapi-v1` 落盘 → 显示/隐藏 → 点击复制并从系统剪贴板读回一致 → 验证网关 Bearer 鉴权与模型列表 → 完整关闭 Electron，再以同一 profile 重启 → 验证 Key 仍可解密、旧网关令牌仍有效、页面无报错；结束时恢复原剪贴板内容。
 - `npm run test:e2e:noargs` 从最新发行 zip 解压到工作区外临时目录，不带 CLI 参数启动打包版，验证窗口标题与隔离 `TOKENDECK_DATA_DIR` 中 `vault.json` / `usage.json` 的初始化。它不替代 P0 的默认 `%APPDATA%` 验收，也不触碰正式用户数据。
-- 本轮重新打包的 `release\TokenDeck-0.1.0-win32-x64-unsigned.zip`：**158,709,330 bytes**，SHA-256 `3C1D547F4CD02263CF81F042F935464474A578A06128B9129C0FA70669685C75`。仍未签名；同机、同账户验证，不代表其他电脑或其他服务商已经通过。
+- 本轮重新打包的 `release\TokenDeck-0.1.0-win32-x64-unsigned.zip`：**158,702,324 bytes**，SHA-256 `45634A01556322B0E70DAE5D1FAF169708CB2CDCCB0B73983ED39E3A7C4C78B2`。仍未签名；同机、同账户验证，不代表其他电脑或其他服务商已经通过。
 
 ## 使用方式
 

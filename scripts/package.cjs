@@ -48,6 +48,7 @@ async function main() {
     ignore: [
       /[\\/](?:\.tmp|docs|tests|release|scripts)(?:[\\/]|$)/,
       /[\\/](?:PROJECT|RESEARCH)\.md$/,
+      /[\\/](?:README|SECURITY)\.md$/,
     ],
   });
 

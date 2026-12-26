@@ -7,8 +7,8 @@ TokenDeck 是一个面向 Windows 的本地优先 AI API 密钥工作台：用 W
 ## 下载
 
 - 发行文件：[TokenDeck-0.1.0-win32-x64-unsigned.zip](https://github.com/YuanDian-OVO/tokendeck/releases/download/v0.1.0/TokenDeck-0.1.0-win32-x64-unsigned.zip)
-- 大小：158,709,330 bytes
-- SHA-256：`3C1D547F4CD02263CF81F042F935464474A578A06128B9129C0FA70669685C75`
+- 大小：158,702,324 bytes
+- SHA-256：`45634A01556322B0E70DAE5D1FAF169708CB2CDCCB0B73983ED39E3A7C4C78B2`
 - 平台：Windows x64；未签名应用目录包，不是安装器。
 
 请先把 zip 解压到普通用户目录（如“下载”或 `%TEMP%`），再运行其中的 `TokenDeck.exe`。如果从带有 `Low Mandatory Level` 标签的工作区直接运行构建产物，可能因外层沙箱标签启动失败；排错方法见 README 的“Windows 启动排错”。
@@ -17,7 +17,7 @@ TokenDeck 是一个面向 Windows 的本地优先 AI API 密钥工作台：用 W
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\TokenDeck-0.1.0-win32-x64-unsigned.zip
-# 应为 3C1D547F4CD02263CF81F042F935464474A578A06128B9129C0FA70669685C75
+# 应为 45634A01556322B0E70DAE5D1FAF169708CB2CDCCB0B73983ED39E3A7C4C78B2
 ```
 
 ## 这个版本包含
