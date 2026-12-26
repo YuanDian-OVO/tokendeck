@@ -41,12 +41,14 @@ npm start
 ```powershell
 npm run package
 # 输出：release\TokenDeck-win32-x64\TokenDeck.exe（未签名目录，不是安装包）
+#       release\TokenDeck-0.1.0-win32-x64-unsigned.zip（可分发 zip）
 
 $env:TOKENDECK_E2E_EXE = (Resolve-Path 'release\TokenDeck-win32-x64\TokenDeck.exe').Path
-npm run test:e2e   # 对打包后的 exe 再跑同一套真实 Electron 冒烟
+npm run test:e2e          # 对打包后的 exe 再跑重启/剪贴板/网关 E2E
+npm run test:e2e:noargs   # 解压发行 zip 到工作区外，无 CLI 参数启动
 ```
 
-打包脚本使用 `@electron/packager`（asar、只带运行时所需文件）。`release/` 不进入 git。打包版在本机通过的是带 `--no-sandbox --user-data-dir=...` 的自动化冒烟。
+打包脚本使用 `@electron/packager`（asar、只带运行时所需文件），并用 PowerShell `Compress-Archive` 生成未签名 zip；`release/` 不进入 git。带参数的打包版自动化冒烟仍使用 `--no-sandbox --user-data-dir=...`；`test:e2e:noargs` 则从发行 zip 解压到工作区外的临时目录，不带任何 CLI 参数启动，并通过 `TOKENDECK_DATA_DIR` 使用隔离的临时 userData，不触碰正式 `%APPDATA%\TokenDeck`。
 
 **无参数启动验收（2026-12-26）**：把发行 zip 解压到**工作区之外**的普通目录，清除测试用的 `%APPDATA%\TokenDeck` 后，不带任何启动参数打开主程序，窗口正常显示「总览 · TokenDeck」，并在默认 `%APPDATA%\TokenDeck` 自动创建 `vault.json`、`usage.json`。这是同一台 Windows 机器、全新用户数据的干净解压验收；尚未在其他电脑、其他 Windows 账户或签名安装器中验证。
 
@@ -57,7 +59,8 @@ npm run test:e2e   # 对打包后的 exe 再跑同一套真实 Electron 冒烟
 ```powershell
 npm test               # 51 个 Node 单元测试
 npm run test:dpapi     # 在真实 Electron 中调用 Windows DPAPI，加密落盘后重开
-npm run test:e2e       # 真实 Electron 窗口 + 真实 DPAPI + 真实回环网关
+npm run test:e2e       # 真实 Electron 窗口 + DPAPI + 剪贴板 + 回环网关 + 完整重启
+npm run test:e2e:noargs # 解压发行 zip 到工作区外，无 CLI 参数启动并检查窗口与数据初始化
 npm run build          # Vite 生产构建
 npm run ui:preview     # 无头 Edge + 合成数据重新生成 docs/screenshots/*.png
 ```
@@ -68,14 +71,15 @@ npm run ui:preview     # 无头 Edge + 合成数据重新生成 docs/screenshots
 | --- | --- |
 | `npm test` | 51 pass / 0 fail |
 | `npm run test:dpapi` | 通过：DPAPI 加解密与重新打开保险库成功，磁盘文件中没有明文 |
-| `npm run test:e2e` | 通过：真实 Electron 窗口中通过 UI 登记密钥 → 加密落盘 → 显示/隐藏 → 回环网关 Bearer 鉴权并列出模型 |
+| `npm run test:e2e`（源码版与打包版） | 通过：真实 Electron 窗口中通过 UI 登记合成密钥 → 加密落盘 → 显示/隐藏 → 复制密钥到系统剪贴板并读回一致 → 回环网关 Bearer 鉴权并列出模型 → 完整关闭并以同一 profile 重启 → Key 仍可解密、旧网关令牌仍有效；两次运行的 pageErrors 均为空，原剪贴板内容已恢复 |
 | `npm run build` | 通过 |
 | `npm run ui:preview` | 通过：7 张 1440×940 截图（6 个页面 + 新增密钥弹窗） |
-| `npm run package` → 打包版 `npm run test:e2e` | 通过：生成 `release\TokenDeck-win32-x64\TokenDeck.exe`，并通过同一套 UI → DPAPI 保险库 → 显示/隐藏 → 回环网关测试 |
+| `npm run package` → 打包版 `npm run test:e2e` | 通过：生成 `release\TokenDeck-win32-x64\TokenDeck.exe`，并通过同一套 UI → DPAPI 保险库 → 剪贴板 → 回环网关 → 完整重启测试 |
+| `npm run test:e2e:noargs`（P2，2026-12-26） | 通过：发行 zip 解压到工作区外临时目录，无 CLI 参数启动，窗口标题「总览 · TokenDeck」，在隔离的 `TOKENDECK_DATA_DIR` 中创建 `vault.json` / `usage.json`；完成后清理临时目录 |
 | 无参数启动（P0，2026-12-26） | 通过：发行 zip 解压到工作区外 `%TEMP%`、清理旧测试 userData 后无任何参数启动；主进程命令行只有 exe 路径，窗口标题「总览 · TokenDeck」，默认 `%APPDATA%\TokenDeck` 自动创建 `vault.json` / `usage.json` |
 | 真实服务商验收（P1，2026-12-26） | 通过（仅 DeepSeek、单次、同机同账户）：真实测活 HTTP 200；余额接口查询成功（账户金额不公开）；本地网关用 `deepseek-chat` 完成一次真实对话，用量记录为 12 tokens、308 ms |
 
-**尚未验证 / 尚未交付**：签名安装包、其他电脑或其他 Windows 账户上的无参数启动；真实联网验收只覆盖 DeepSeek 的 `deepseek-chat` 一次，Moonshot / SiliconFlow / OpenRouter 的余额接口和其他模型仍只有单元测试或 fixture；目录尚未逐条线上复核。自动化测试使用合成密钥与本地模拟上游，不消耗真实额度。
+**尚未验证 / 尚未交付**：签名安装包、其他电脑或其他 Windows 账户上的无参数启动；真实联网验收只覆盖 DeepSeek 的 `deepseek-chat` 一次，Moonshot / SiliconFlow / OpenRouter 的余额接口和其他模型仍只有单元测试或 fixture；目录尚未逐条线上复核。剪贴板由 Electron 的 `clipboard.readText()` 读回验证，未在第三方客户端实际粘贴。自动化测试使用合成密钥与本地模拟上游，不消耗真实额度。
 
 ### P1：DeepSeek 真实联网验收（2026-12-26）
 
@@ -86,6 +90,12 @@ npm run ui:preview     # 无头 Edge + 合成数据重新生成 docs/screenshots
 - 本地网关：`POST /v1/chat/completions` 返回 200 并收到回复；用量记录 `totalTokens=12`（prompt 11 + completion 1）、`durationMs=308`，随后在用量页面看到这条记录。
 - 保险库落盘检查：密钥字段是 `dpapi-v1` 密文封套，文件中没有该 Key 的明文。
 - 局限：只验收了这一家服务商、一把 Key、一个模型的一次最小调用；不应把这次结果外推到其他服务商、模型或余额接口的长期可用性。
+
+### P2：自动化回归补强（2026-12-26）
+
+- `npm run test:e2e`（源码版与打包版）现在会：经 UI 新增合成密钥 → 校验 `dpapi-v1` 落盘 → 显示/隐藏 → 点击复制并从系统剪贴板读回一致 → 验证网关 Bearer 鉴权与模型列表 → 完整关闭 Electron，再以同一 profile 重启 → 验证 Key 仍可解密、旧网关令牌仍有效、页面无报错；结束时恢复原剪贴板内容。
+- `npm run test:e2e:noargs` 从最新发行 zip 解压到工作区外临时目录，不带 CLI 参数启动打包版，验证窗口标题与隔离 `TOKENDECK_DATA_DIR` 中 `vault.json` / `usage.json` 的初始化。它不替代 P0 的默认 `%APPDATA%` 验收，也不触碰正式用户数据。
+- 本轮重新打包的 `release\TokenDeck-0.1.0-win32-x64-unsigned.zip`：**158,709,330 bytes**，SHA-256 `3C1D547F4CD02263CF81F042F935464474A578A06128B9129C0FA70669685C75`。仍未签名；同机、同账户验证，不代表其他电脑或其他服务商已经通过。
 
 ## 使用方式
 
@@ -137,7 +147,7 @@ docs/          界面截图
 - 架构：Electron 主进程持有保险库与网关；渲染进程只能通过 preload 暴露的受限 `window.tokenDeck` IPC API 访问，不打开 Node 集成、开启上下文隔离与沙箱。
 - 依赖：React 19 + Vite 8；测试用 Node 内置 `node:test` 与 `playwright-core`（Electron 自动化/Edge 预览）。
 - 目录数据：`src/core/directory.cjs` 中静态保存了来源链接、核对日期与条目；更新目录请直接改该文件并同步更新测试。
-- 贡献前请至少运行 `npm run verify`（= `npm test` + `npm run test:dpapi` + `npm run build`）；涉及 UI 的改动再运行 `npm run test:e2e`。
+- 贡献前请至少运行 `npm run verify`（= `npm test` + `npm run test:dpapi` + `npm run build`）；涉及 UI 的改动再运行 `npm run test:e2e`，涉及启动或打包的改动再运行 `npm run test:e2e:noargs`。
 - 发布打包：运行 `npm run package`；需改打包行为时改 `scripts/package.cjs`。当前产物未签名。
 
 ## License

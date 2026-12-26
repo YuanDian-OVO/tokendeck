@@ -5,6 +5,9 @@
  * real IPC and a real loopback gateway. It never contacts a provider because
  * the synthetic key is only checked locally and the gateway model list does
  * not require an upstream request.
+ *
+ * Coverage includes the key lifecycle, clipboard copy, gateway bearer auth,
+ * and a full process close + relaunch against the same profile.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -18,6 +21,36 @@ const packagedExe = process.env.TOKENDECK_E2E_EXE && path.resolve(process.env.TO
 const secret = 'sk-e2e-dpapi-0123456789abcdef';
 const keyLabel = 'E2E 临时密钥';
 
+function launchApp(env) {
+  const launchArgs = ['--no-sandbox', `--user-data-dir=${profileDir}`];
+  if (!packagedExe) launchArgs.push('.');
+  return electron.launch({
+    executablePath: packagedExe || electronPath,
+    args: launchArgs,
+    cwd: root,
+    env,
+    timeout: 60000
+  });
+}
+
+function watchPage(page, errors) {
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+}
+
+async function waitForClipboard(electronApp, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  let current = '';
+  while (Date.now() < deadline) {
+    current = await electronApp.evaluate(({ clipboard }) => clipboard.readText());
+    if (current === secret) return current;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return current;
+}
+
 async function main() {
   fs.rmSync(profileDir, { recursive: true, force: true });
   fs.mkdirSync(profileDir, { recursive: true });
@@ -25,29 +58,23 @@ async function main() {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
 
-  const launchArgs = ['--no-sandbox', `--user-data-dir=${profileDir}`];
-  if (!packagedExe) launchArgs.push('.');
+  let electronApp = null;
+  let originalClipboard = null;
+  let clipboardRestored = false;
+  let success = false;
+  const pageErrors = [];
 
-  const electronApp = await electron.launch({
-    executablePath: packagedExe || electronPath,
-    args: launchArgs,
-    cwd: root,
-    env,
-    timeout: 60000
-  });
-
-  let page;
   try {
-    page = await electronApp.firstWindow({ timeout: 30000 });
-    const pageErrors = [];
-    page.on('pageerror', (error) => pageErrors.push(error.message));
-    page.on('console', (message) => {
-      if (message.type() === 'error') pageErrors.push(message.text());
-    });
+    electronApp = await launchApp(env);
+    const firstPid = electronApp.process().pid;
+    let page = await electronApp.firstWindow({ timeout: 30000 });
+    watchPage(page, pageErrors);
 
     await page.waitForSelector('.app-shell', { timeout: 30000 });
     await page.waitForFunction(() => document.title.includes('TokenDeck'));
     await page.waitForTimeout(500);
+
+    originalClipboard = await electronApp.evaluate(({ clipboard }) => clipboard.readText());
 
     const initial = await page.evaluate(() => window.tokenDeck.getState());
     assert.equal(initial.app.dpapiAvailable, true, 'Windows DPAPI should be available in Electron');
@@ -95,7 +122,13 @@ async function main() {
       secret
     );
 
-    // 3) The real loopback gateway requires its bearer token and lists our model.
+    // 3) Copying while the key is masked decrypts in main and writes the
+    // plaintext key to the real Windows clipboard, exactly as the UI promises.
+    await page.getByRole('button', { name: '复制明文密钥' }).click();
+    const copiedKey = await waitForClipboard(electronApp);
+    assert.equal(copiedKey, secret, 'copying a key should place the same plaintext key on the clipboard');
+
+    // 4) The real loopback gateway requires its bearer token and lists our model.
     await page.locator('nav[aria-label="主导航"]').getByRole('button', { name: /统一调用入口/ }).click();
     await page.waitForFunction(() => document.title.includes('统一调用入口'));
     await page.getByRole('button', { name: /复制令牌/ }).click();
@@ -118,17 +151,82 @@ async function main() {
       'the gateway should expose the enabled key model'
     );
 
-    // 4) The real UI reported no uncaught page errors.
+    // Restore the user's clipboard before closing the first app instance.
+    await electronApp.evaluate(({ clipboard }, text) => clipboard.writeText(text), originalClipboard);
+    clipboardRestored = true;
+
+    // 5) Fully close the app, then relaunch it against the same DPAPI profile.
+    // The key record, decryptability, UI rendering and gateway token must all
+    // survive a real process restart.
+    await electronApp.close();
+    electronApp = null;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    electronApp = await launchApp(env);
+    const secondPid = electronApp.process().pid;
+    assert.notEqual(secondPid, firstPid, 'relaunch should create a new main process');
+    page = await electronApp.firstWindow({ timeout: 30000 });
+    watchPage(page, pageErrors);
+
+    await page.waitForSelector('.app-shell', { timeout: 30000 });
+    await page.waitForFunction(() => document.title.includes('TokenDeck'));
+    await page.waitForSelector('nav[aria-label="主导航"]', { timeout: 30000 });
+
+    const restarted = await page.evaluate(() => window.tokenDeck.getState());
+    assert.equal(restarted.keys.length, 1, 'the key record should persist across a full restart');
+    assert.equal(restarted.keys[0].id, afterAdd.keys[0].id);
+    assert.equal(restarted.keys[0].label, keyLabel);
+    assert.equal(restarted.keys[0].unreadable, false, 'DPAPI must decrypt the persisted key after restart');
+    assert.equal(restarted.keys[0].enabled, true);
+    assert.deepEqual(restarted.keys[0].models, ['e2e-model']);
+    assert.equal(restarted.gateway.running, true, 'the loopback gateway should start again after relaunch');
+
+    const modelsAfterRestart = await fetch(`${base}/v1/models`, {
+      headers: { Authorization: `Bearer ${gatewayToken}` }
+    });
+    assert.equal(modelsAfterRestart.status, 200, 'the persisted gateway token should still work after restart');
+    const restartedModels = await modelsAfterRestart.json();
+    assert.ok(
+      Array.isArray(restartedModels.data) && restartedModels.data.some((item) => item.id === 'e2e-model'),
+      'the restarted gateway should list the persisted model'
+    );
+
+    await page.locator('nav[aria-label="主导航"]').getByRole('button', { name: /密钥工作台/ }).click();
+    await page.waitForSelector('.key-card');
+    await page.waitForFunction((label) => document.body.innerText.includes(label), keyLabel);
+
+    await page.getByRole('button', { name: '显示密钥' }).click();
+    await page.waitForFunction(
+      (expected) => [...document.querySelectorAll('.secret-value')].some((node) => node.textContent === expected),
+      secret
+    );
+    await page.getByRole('button', { name: '隐藏密钥' }).click();
+    await page.waitForFunction(
+      (expected) => !document.body.innerText.includes(expected),
+      secret
+    );
+
+    // 6) The real UI reported no uncaught page errors in either process.
     assert.deepEqual(pageErrors, [], `renderer errors: ${pageErrors.join('; ')}`);
 
+    success = true;
     console.log(
-      `TokenDeck E2E passed${packagedExe ? ' (packaged app)' : ''}: Electron window -> UI add key -> dpapi-v1 vault -> reveal/hide -> loopback gateway bearer auth/models.`
+      `TokenDeck E2E passed${packagedExe ? ' (packaged app)' : ''}: Electron window -> UI add key -> dpapi-v1 vault -> reveal/hide -> clipboard copy -> loopback gateway bearer auth/models -> full restart persisted key/DPAPI/gateway token.`
     );
   } finally {
-    await electronApp.close().catch(() => {});
-    // Keep the profile after a failure for debugging, remove it on success
-    // only after the Electron process has exited.
-    if (process.exitCode === undefined || process.exitCode === 0) {
+    if (electronApp) {
+      if (originalClipboard !== null && !clipboardRestored) {
+        try {
+          await electronApp.evaluate(({ clipboard }, text) => clipboard.writeText(text), originalClipboard);
+          clipboardRestored = true;
+        } catch {
+          // Best-effort clipboard restoration only; never hide the real failure.
+        }
+      }
+      await electronApp.close().catch(() => {});
+    }
+    // Keep the profile after a failure for debugging; remove it on success.
+    if (success) {
       fs.rmSync(profileDir, { recursive: true, force: true });
     }
   }
