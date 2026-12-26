@@ -6,6 +6,10 @@ TokenDeck 是一个面向 Windows 的本地优先（local-first）API Key 工作
 
 > 当前版本：**0.1.0（初始开源版）**。这是一个小型本地工具，尚未经过独立安全审计，也没有签名安装包。可以用 `npm run package` 生成一个未签名的 Windows x64 可执行目录（见下文）。
 
+## 下载（v0.1.0）
+
+[GitHub Release v0.1.0](https://github.com/YuanDian-OVO/tokendeck/releases/tag/v0.1.0) 提供 `TokenDeck-0.1.0-win32-x64-unsigned.zip`（158,709,330 bytes）。它是**未签名**的 Windows x64 应用目录包；解压到普通用户目录后运行 `TokenDeck.exe`，不是安装器，首次运行可能触发 SmartScreen。SHA-256：`3C1D547F4CD02263CF81F042F935464474A578A06128B9129C0FA70669685C75`。完整说明和校验方法见 [v0.1.0 发布说明](docs/RELEASE_NOTES_v0.1.0.md)。
+
 ![TokenDeck 总览界面（合成演示数据，不是 Electron 实机截图）](docs/screenshots/overview.png)
 
 截图由构建后的真实前端在无头 Edge 中注入合成演示数据生成；**不包含任何真实 API Key**，也不是 Electron 实机运行截图。其余页面见 [docs/screenshots](docs/screenshots/)。
