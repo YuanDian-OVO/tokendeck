@@ -279,7 +279,7 @@ function buildDemoState() {
   return {
     app: {
       name: 'TokenDeck',
-      version: '0.3.0',
+      version: '0.3.1',
       platform: 'win32',
       dataDir: 'C:\\Users\\you\\AppData\\Roaming\\TokenDeck',
       dpapiAvailable: true,

@@ -209,6 +209,7 @@ const PROVIDERS = Object.freeze([
     kind: 'community',
     baseUrl: 'https://oai.aihorde.net/v1',
     defaultModels: ['koboldcpp/Llama-3.2-3B-Instruct'],
+    maxCompletionTokens: 2048,
     keyUrl: 'https://aihorde.net/register',
     docsUrl: 'https://github.com/Haidra-Org/AI-Horde/blob/main/docs/how-to/send_chat_completions.md',
     note: '免登录 · 志愿者公共队列；匿名优先级低，速度与可用模型随在线节点变化。可留空 Key 匿名调用，也可粘贴注册账号的 Key。',
@@ -252,6 +253,25 @@ const PROVIDERS = Object.freeze([
     balance: null,
     balanceLabel: '',
     balanceHint: '公共免费额度没有统一余额查询；匿名额度可能被其他请求耗尽。'
+  },
+  {
+    id: 'kilo',
+    name: 'Kilo AI Gateway（OpenAI 兼容）',
+    shortName: 'Kilo AI',
+    mark: 'KI',
+    color: '#6c4ac7',
+    region: '海外',
+    kind: 'community',
+    baseUrl: 'https://api.kilo.ai/api/gateway/v1',
+    defaultModels: ['kilo-auto/free'],
+    maxCompletionTokens: 32768,
+    keyUrl: 'https://kilo.ai/gateway',
+    docsUrl: 'https://kilo.ai/docs/gateway',
+    note: '免登录 · 免费自动路由；匿名可用但仍可能限流或调整规则。提示词可能被记录并用于改进服务，不要发送敏感内容。可留空 Key，或填写自己的 Kilo 密钥。',
+    keyless: true,
+    balance: null,
+    balanceLabel: '',
+    balanceHint: '公共免费路由没有统一余额查询；可用模型、上下文与限流由 Kilo 调整。'
   },
   {
     id: 'custom',

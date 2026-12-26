@@ -92,7 +92,7 @@ async function testConnectivity({
             ...upstreamAuthHeaders(providerId, normalizedKey),
             'Content-Type': 'application/json',
             Accept: 'application/json',
-            'User-Agent': 'TokenDeck/0.3.0'
+            'User-Agent': 'TokenDeck/0.3.1'
           },
           body
         },

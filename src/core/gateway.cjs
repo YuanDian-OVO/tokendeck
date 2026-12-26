@@ -6,6 +6,7 @@ const { safeSnippet, redactSecret } = require('./security.cjs');
 const { buildChatUrl } = require('./connectivity.cjs');
 const { HttpTransportError } = require('./http.cjs');
 const { upstreamAuthHeaders } = require('./upstream-auth.cjs');
+const { getProvider } = require('./providers.cjs');
 const { compressMessagesForFailover, contextLengthError } = require('./context-compression.cjs');
 const {
   ROUTE_PREFIX,
@@ -18,9 +19,24 @@ const {
 const GATEWAY_HOST = '127.0.0.1';
 const GATEWAY_MAX_BODY_BYTES = 1024 * 1024;
 const GATEWAY_HEADER_TIMEOUT_MS = 180000;
-const GATEWAY_VERSION = '0.3.0';
+const GATEWAY_VERSION = '0.3.1';
 const GATEWAY_FAILOVER_COOLDOWN_MS = 30000;
 const GATEWAY_USER_AGENT = `TokenDeck/${GATEWAY_VERSION}`;
+
+function adaptRequestBodyForProvider(body, providerId) {
+  const provider = getProvider(providerId);
+  const limit = Number(provider && provider.maxCompletionTokens);
+  if (!Number.isFinite(limit) || limit <= 0) return body;
+  const next = { ...body };
+  let changed = false;
+  for (const field of ['max_completion_tokens', 'max_tokens']) {
+    if (Number.isFinite(body[field]) && body[field] > limit) {
+      next[field] = limit;
+      changed = true;
+    }
+  }
+  return changed ? next : body;
+}
 
 class GatewayHttpError extends Error {
   constructor(status, message, code = null) {
@@ -951,7 +967,8 @@ class GatewayServer {
           'X-Title': 'TokenDeck'
         };
         attemptCompression = attemptUsesCompression ? compressionResult : null;
-        const upstreamBody = JSON.stringify({ ...forwardedBody, model: candidate.model });
+        const adapted = adaptRequestBodyForProvider(forwardedBody, candidate.providerId);
+        const upstreamBody = JSON.stringify({ ...adapted, model: candidate.model });
         const controller = new AbortController();
         let timedOut = false;
         const timer = setTimeout(() => {
@@ -1479,5 +1496,6 @@ module.exports = {
   feedStreamProbe,
   inspectChatChunk,
   classifyStartError,
-  openAiErrorBody
+  openAiErrorBody,
+  adaptRequestBodyForProvider
 };

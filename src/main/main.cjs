@@ -23,7 +23,7 @@ const { testConnectivity } = require('../core/connectivity.cjs');
 const { queryQuota } = require('../core/quota.cjs');
 
 const APP_NAME = 'TokenDeck';
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.3.1';
 // Isolated data directories (tests, portable profiles) must not contend with
 // the user's normal TokenDeck instance for Electron's single-instance lock.
 const dataDirOverride = process.env.TOKENDECK_DATA_DIR

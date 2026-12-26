@@ -4,11 +4,11 @@
 
 TokenDeck 是一个面向 Windows 的本地优先（local-first）API Key 工作台：用 Windows DPAPI 加密保存密钥，真实测活、查询可得的余额，并提供核对过来源的免费 API 目录、一个只监听回环地址的 OpenAI 兼容本地网关，以及本地用量看板。网关既可以使用你带入的 Key，也可以使用免登录的公共入口；显式组合路由会按你排好的顺序自动换线，并可在换线时本地压短较早的上下文。
 
-> 当前版本：**0.3.0（自动换线与上下文压缩版）**。这是一个小型本地工具，尚未经过独立安全审计，也没有签名安装包。可以用 `npm run package` 生成一个未签名的 Windows x64 可执行目录（见下文）。
+> 当前版本：**0.3.1（Kilo 备用入口与参数适配）**。这是一个小型本地工具，尚未经过独立安全审计，也没有签名安装包。可以用 `npm run package` 生成一个未签名的 Windows x64 可执行目录（见下文）。
 
-## 下载（v0.3.0）
+## 下载（v0.3.1）
 
-[GitHub Release v0.3.0](https://github.com/YuanDian-OVO/tokendeck/releases/tag/v0.3.0) 提供 `TokenDeck-0.3.0-win32-x64-unsigned.zip`（158,734,997 bytes）。它是**未签名**的 Windows x64 应用目录包；解压到普通用户目录后运行 `TokenDeck.exe`，不是安装器，首次运行可能触发 SmartScreen。SHA-256：`4324EEBD75A1EF924F12D8D195E4E775F24F73A51E2F8C6EB4CF51FEE06FA3EC`。完整说明和校验方法见 [v0.3.0 发布说明](docs/RELEASE_NOTES_v0.3.0.md)。[v0.2.0 发布说明](docs/RELEASE_NOTES_v0.2.0.md) 与 [v0.1.0 发布说明](docs/RELEASE_NOTES_v0.1.0.md) 保留为历史记录。
+[GitHub Release v0.3.1](https://github.com/YuanDian-OVO/tokendeck/releases/tag/v0.3.1) 提供 `TokenDeck-0.3.1-win32-x64-unsigned.zip`（158,735,376 bytes）。它是**未签名**的 Windows x64 应用目录包；解压到普通用户目录后运行 `TokenDeck.exe`，不是安装器，首次运行可能触发 SmartScreen。SHA-256：`7DEC9E3649D95B95DDDE7C2F271CC9E647A375E4822C62821C9E84B29E12C37D`。完整说明和校验方法见 [v0.3.1 发布说明](docs/RELEASE_NOTES_v0.3.1.md)。[v0.3.0 发布说明](docs/RELEASE_NOTES_v0.3.0.md)、[v0.2.0 发布说明](docs/RELEASE_NOTES_v0.2.0.md) 与 [v0.1.0 发布说明](docs/RELEASE_NOTES_v0.1.0.md) 保留为历史记录。
 
 ![TokenDeck 总览界面（合成演示数据，不是 Electron 实机截图）](docs/screenshots/overview.png)
 
@@ -16,7 +16,7 @@ TokenDeck 是一个面向 Windows 的本地优先（local-first）API Key 工作
 
 ## 它解决什么
 
-- **密钥与免费入口**：一个工作台里登记自己的 API Key，或 AI Horde、OVHcloud AI Endpoints、LLM7.io 三个免登录公共入口。内置免费入口的 Key 可留空，直接使用服务商的公共额度；填了自己的 Key 时按自带 Key 处理，用 Windows DPAPI 加密后落盘。私有密钥可新增、修改、删除、启用/停用，显示时可一键隐藏（30 秒自动隐藏）并复制；匿名入口没有可显示或复制的 API Key。
+- **密钥与免费入口**：一个工作台里登记自己的 API Key，或 AI Horde、OVHcloud AI Endpoints、LLM7.io、Kilo AI Gateway 四个免登录公共入口。内置免费入口的 Key 可留空，直接使用服务商的公共额度；填了自己的 Key 时按自带 Key 处理，用 Windows DPAPI 加密后落盘。私有密钥可新增、修改、删除、启用/停用，显示时可一键隐藏（30 秒自动隐藏）并复制；匿名入口没有可显示或复制的 API Key。Kilo 的免费模型可能记录请求用于训练，不要通过它发送敏感内容。
 - **真实测活与余额**：对 OpenAI 兼容端点发送一次很小的真实请求来确认密钥可用；支持的服务商可查询余额，其余明确显示“不支持/未查询”，不伪造数字。
 - **免费 API 目录**：内置 11 条来自公开目录快照的服务商/平台条目，可按地区和“无需信用卡”筛选；每条带来源与核对日期，并醒目标注“静态快照、可能过期”。
 - **统一调用入口**：本机 OpenAI 兼容网关（默认 `http://127.0.0.1:8787/v1`），提供 `/v1/models` 和 `/v1/chat/completions`（含流式）；只监听 `127.0.0.1`，要求 Bearer 令牌。
@@ -47,7 +47,7 @@ npm start
 ```powershell
 npm run package
 # 输出：release\TokenDeck-win32-x64\TokenDeck.exe（未签名目录，不是安装器）
-#       release\TokenDeck-0.3.0-win32-x64-unsigned.zip（可分发 zip）
+#       release\TokenDeck-0.3.1-win32-x64-unsigned.zip（可分发 zip）
 
 $env:TOKENDECK_E2E_EXE = (Resolve-Path 'release\TokenDeck-win32-x64\TokenDeck.exe').Path
 npm run test:e2e          # 对打包后的 exe 再跑路由/重启/剪贴板/网关 E2E
@@ -63,13 +63,24 @@ npm run test:e2e:noargs   # 解压发行 zip 到工作区外，无 CLI 参数启
 ### 验证
 
 ```powershell
-npm test               # 73 个 Node 单元测试
+npm test               # 75 个 Node 单元测试
 npm run test:dpapi     # 在真实 Electron 中调用 Windows DPAPI，加密落盘后重开
 npm run test:e2e       # 真实 Electron 窗口 + DPAPI + 剪贴板 + 回环网关 + 组合路由 429→备用 + 完整重启
 npm run test:e2e:noargs # 解压发行 zip 到工作区外，无 CLI 参数启动并检查窗口与数据初始化
 npm run build          # Vite 生产构建
 npm run ui:preview     # 无头 Edge + 合成数据重新生成 docs/screenshots/*.png
 ```
+
+### v0.3.1 验证记录（2026-12-26，作者本机 Windows，Node 24.17 / Electron 45.8.2）
+
+| 检查 | 结果 |
+| --- | --- |
+| `npm test` | **75 pass / 0 fail**，新增 Kilo 预设备注、匿名鉴权与 max-token 上限适配测试 |
+| `npm run verify` | 通过：75 个单元测试、DPAPI 自检与 Vite 生产构建 |
+| `npm run package` | 通过：生成未签名目录与 v0.3.1 zip（158,735,376 bytes，SHA-256 如上）；此环境需设 `NODE_OPTIONS=--use-system-ca` |
+| 运行中的本地网关 | 以 `combo:daily` 向实际配置发起近似 DSH 的流式请求（约 5 万字符、`max_completion_tokens: 128000`、带 tools）：HTTP 200，约 1.5 秒，首个候选 Kilo 直接成功（无换线、无压缩），实际上游 `reflection/beam-contributor` 返回 `KILO-TD-OK`，用量提示 11,098 tokens |
+
+Kilo AI Gateway 通过 OpenAI 兼容入口 `https://api.kilo.ai/api/gateway/v1` 提供免登录免费模型，TokenDeck 默认登记 `kilo-auto/free`。它需要服务商侧的匿名令牌和客户端标识；免费模型可能记录 prompt 用于训练，不应作为敏感数据的默认出口。此版还会按每个服务商的可用输出上限自动收窄请求里的 `max_completion_tokens` / `max_tokens`（例如 Kilo 32,768、AI Horde 2,048），避免客户端请求参数超过备用模型能力而无法换线。该适配只压输出上限，不扩大模型上下文窗口，也不保证免费额度长期可用。
 
 ### v0.3.0 验证记录（2026-12-26，作者本机 Windows，Node 24.17 / Electron 45.8.2）
 
@@ -90,7 +101,7 @@ npm run ui:preview     # 无头 Edge + 合成数据重新生成 docs/screenshots
 
 ### v0.1.0 历史基线（2026-12-25 至 2026-12-26，保留当时记录）
 
-下表是 v0.1.0 的原始验证记录，计数、截图数量和“无自动切换”的描述均属于该版本；当前版本见上面的 v0.3.0 记录。
+下表是 v0.1.0 的原始验证记录，计数、截图数量和“无自动切换”的描述均属于该版本；当前版本见上面的 v0.3.1 记录。
 
 | 检查 | 结果 |
 | --- | --- |
@@ -181,7 +192,7 @@ curl.exe http://127.0.0.1:8787/v1/chat/completions `
 - 摘录会标上“模型换线前较早消息已被抽取式压缩，不是完整记录”。它是有损的：可能省略细节、上下文相互指代、工具结果等；换到上下文窗口更小的模型也可能仍然失败。它不会保证答案正确或任务等价。
 - 为免破坏协议，包含 `tool`/`function` 角色、`tool_calls`/`function_call` 或非文本内容的多模态消息时**原样发送，不压缩**；过短或只有一条消息也不压缩。当前界面只提供总开关，不做模型语义压缩或逐步重试式压缩。
 
-组合配置保存在同一份本机 `vault.json` 中，随保险库一起持久化；**路由名称、顺序、引用的密钥 ID、模型名与压缩开关是明文元数据**，只有密钥字段和网关令牌是 DPAPI 密文。旧版本缺少 `compressOnFailover` 字段时默认开启。既有密钥、网关令牌、用量保留，升级无需重建。更完整的变更与边界见 [v0.3.0 发布说明](docs/RELEASE_NOTES_v0.3.0.md)。
+组合配置保存在同一份本机 `vault.json` 中，随保险库一起持久化；**路由名称、顺序、引用的密钥 ID、模型名与压缩开关是明文元数据**，只有密钥字段和网关令牌是 DPAPI 密文。旧版本缺少 `compressOnFailover` 字段时默认开启。既有密钥、网关令牌、用量保留，升级无需重建。更完整的变更与边界见 [v0.3.1 发布说明](docs/RELEASE_NOTES_v0.3.1.md)。
 
 ## 安全边界（请先读）
 
@@ -202,7 +213,7 @@ src/core/      纯 Node 领域逻辑：providers、directory、security、secret
 src/main/      Electron main：窗口、IPC、保险库与网关生命周期
 src/preload/   contextBridge 暴露的 window.tokenDeck
 src/renderer/  React 界面（7 个页面 + 共享组件 + 纯 CSS 设计系统）
-tests/         73 个 node:test 单元测试
+tests/         75 个 node:test 单元测试
 scripts/       DPAPI 自检、真实 Electron E2E、界面预览截图、Electron 启动器、Windows 打包
 docs/          界面截图与版本发布说明
 ```
