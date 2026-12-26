@@ -17,6 +17,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { _electron: electron } = require('playwright-core');
 const electronPath = require('electron');
+const { version: packageVersion } = require('../package.json');
 
 const root = path.resolve(__dirname, '..');
 const profileDir = path.join(root, '.tmp', 'e2e-profile');
@@ -164,6 +165,8 @@ async function main() {
     const initial = await page.evaluate(() => window.tokenDeck.getState());
     assert.equal(initial.app.dpapiAvailable, true, 'Windows DPAPI should be available in Electron');
     assert.equal(initial.app.platform, 'win32');
+    assert.equal(initial.app.version, packageVersion, 'the UI must report the packaged app version');
+    assert.equal(initial.app.gatewayVersion, packageVersion, 'gateway and app versions must not drift');
     assert.equal(initial.keys.length, 0, 'the e2e profile should start empty');
     assert.equal(
       initial.gateway.running,

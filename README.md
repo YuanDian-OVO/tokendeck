@@ -4,11 +4,11 @@
 
 TokenDeck 是一个面向 Windows 的本地优先（local-first）API Key 工作台：用 Windows DPAPI 加密保存密钥，真实测活、查询可得的余额，并提供核对过来源的免费 API 目录、一个只监听回环地址的 OpenAI 兼容本地网关，以及本地用量看板。网关既可以使用你带入的 Key，也可以使用免登录的公共入口；组合路由会按你排好的顺序自动换线，也可以把一条路由设为默认后用 `model: auto` 调用，并可在换线时本地压短较早的上下文。
 
-> 当前版本：**0.3.3（auto 默认路由）**。这是一个小型本地工具，尚未经过独立安全审计，也没有签名安装包。可以用 `npm run package` 生成一个未签名的 Windows x64 可执行目录（见下文）。
+> 当前版本：**0.3.4（修复打包版本显示，完成 auto 真实链路验收）**。这是一个小型本地工具，尚未经过独立安全审计，也没有签名安装包。可以用 `npm run package` 生成一个未签名的 Windows x64 可执行目录（见下文）。
 
-## 下载（v0.3.3）
+## 下载（v0.3.4）
 
-[GitHub Release v0.3.3](https://github.com/YuanDian-OVO/tokendeck/releases/tag/v0.3.3) 提供 `TokenDeck-0.3.3-win32-x64-unsigned.zip`（158,743,444 bytes）。它是**未签名**的 Windows x64 应用目录包；解压到普通用户目录后运行 `TokenDeck.exe`，不是安装器，首次运行可能触发 SmartScreen。SHA-256：`38F46971CF688F7C9247A4BC4CD409ACBE4C5292EF67DD75D62E303DF09266C3`。完整说明和校验方法见 [v0.3.3 发布说明](docs/RELEASE_NOTES_v0.3.3.md)。[v0.3.2 发布说明](docs/RELEASE_NOTES_v0.3.2.md)、[v0.3.1 发布说明](docs/RELEASE_NOTES_v0.3.1.md)、[v0.3.0 发布说明](docs/RELEASE_NOTES_v0.3.0.md)、[v0.2.0 发布说明](docs/RELEASE_NOTES_v0.2.0.md) 与 [v0.1.0 发布说明](docs/RELEASE_NOTES_v0.1.0.md) 保留为历史记录。
+[GitHub Release v0.3.4](https://github.com/YuanDian-OVO/tokendeck/releases/tag/v0.3.4) 提供 `TokenDeck-0.3.4-win32-x64-unsigned.zip`（158,743,476 bytes）。它是**未签名**的 Windows x64 应用目录包；解压到普通用户目录后运行 `TokenDeck.exe`，不是安装器，首次运行可能触发 SmartScreen。SHA-256：`E9F5826329EC86A49D7B8D324DEC0A1579F8E3E53B2157E2FC30CF79D4C508ED`。完整说明和校验方法见 [v0.3.4 发布说明](docs/RELEASE_NOTES_v0.3.4.md)。[v0.3.3 发布说明](docs/RELEASE_NOTES_v0.3.3.md)（该版 zip 的窗口与状态接口会误报 0.3.1，已被 v0.3.4 替代）、[v0.3.2 发布说明](docs/RELEASE_NOTES_v0.3.2.md)、[v0.3.1 发布说明](docs/RELEASE_NOTES_v0.3.1.md)、[v0.3.0 发布说明](docs/RELEASE_NOTES_v0.3.0.md)、[v0.2.0 发布说明](docs/RELEASE_NOTES_v0.2.0.md) 与 [v0.1.0 发布说明](docs/RELEASE_NOTES_v0.1.0.md) 保留为历史记录。
 
 ![TokenDeck 总览界面（合成演示数据，不是 Electron 实机截图）](docs/screenshots/overview.png)
 
@@ -47,7 +47,7 @@ npm start
 ```powershell
 npm run package
 # 输出：release\TokenDeck-win32-x64\TokenDeck.exe（未签名目录，不是安装器）
-#       release\TokenDeck-0.3.3-win32-x64-unsigned.zip（可分发 zip）
+#       release\TokenDeck-0.3.4-win32-x64-unsigned.zip（可分发 zip）
 
 $env:TOKENDECK_E2E_EXE = (Resolve-Path 'release\TokenDeck-win32-x64\TokenDeck.exe').Path
 npm run test:e2e          # 对打包后的 exe 再跑路由/重启/剪贴板/网关 E2E
@@ -71,7 +71,20 @@ npm run build          # Vite 生产构建
 npm run ui:preview     # 无头 Edge + 合成数据重新生成 docs/screenshots/*.png
 ```
 
-### v0.3.3 验证记录（2026-12-26，作者本机 Windows，Node 24.17 / Electron 45.8.2）
+### v0.3.4 验证记录（2026-12-26，作者本机 Windows，Node 24.17 / Electron 45.8.2）
+
+| 检查 | 结果 |
+| --- | --- |
+| `npm run verify` | 通过：**82 pass / 0 fail**、Windows DPAPI 自检与 Vite 生产构建（2251 modules） |
+| `npm run test:e2e`（打包版） | 通过：打包版 E2E 断言应用与网关版本均为 `package.json` 的 `0.3.4`；同时覆盖 UI 新增入口 → DPAPI → 剪贴板 → 本地 429 切备用 → `auto` 默认 → 重启后保留 |
+| `npm run test:e2e:noargs` | 通过：v0.3.4 发行 zip 解压到工作区外，无 CLI 参数启动并初始化隔离数据 |
+| `npm run ui:preview` | 通过：无头 Edge 从 v0.3.4 生产构建生成 10 张合成数据截图，未发现新的布局溢出 |
+| `npm run package` | 通过：生成未签名目录与 v0.3.4 zip（158,743,476 bytes，SHA-256 如上）；此环境设置 `NODE_OPTIONS=--use-system-ca` |
+| 隔离保险库真实链路验收 | v0.3.4 发行包以真实密钥的隔离副本依次发出 6 个 `model: auto` 请求，**6/6 返回有效正文**（含中文与两个流式请求，约 1.35–5.55 s）；隔离副本中加一个确定返回 429 的首候选后，实际备用 Kilo 返回 HTTP 200；用量记录换线后的压缩为 6,182 → 2,849 字符（约 -54%），客户端总耗时约 1.237 s。正式保险库与用量未变 |
+
+真实链路验收使用本机已有的 API 入口，6 次 `auto` 都经第一个候选 Kilo 返回。测试时第一个候选的免费模型把思维链也算在输出预算里：只给 32–96 token 时有 5 次正文为空；给 512 / 768 后全部有效，所以接入会思考的免费模型时应保留合理输出预算。429 换线测试中的首候选是本地确定性模拟，第二跳是实际网络请求；这不构成对免费入口长期可用性的保证。本版本身的改动仅修复打包版本显示与自动化版本断言，不改变路由、压缩、保险库格式或上游协议。
+
+### v0.3.3 历史验证记录（2026-12-26，保留当时记录）
 
 | 检查 | 结果 |
 | --- | --- |
@@ -129,7 +142,7 @@ Kilo AI Gateway 通过 OpenAI 兼容入口 `https://api.kilo.ai/api/gateway/v1` 
 
 ### v0.1.0 历史基线（2026-12-25 至 2026-12-26，保留当时记录）
 
-下表是 v0.1.0 的原始验证记录，计数、截图数量和“无自动切换”的描述均属于该版本；当前版本见上面的 v0.3.3 记录。
+下表是 v0.1.0 的原始验证记录，计数、截图数量和“无自动切换”的描述均属于该版本；当前版本见上面的 v0.3.4 记录。
 
 | 检查 | 结果 |
 | --- | --- |
@@ -223,7 +236,7 @@ curl.exe http://127.0.0.1:8787/v1/chat/completions `
 - 摘录会标上“模型换线前较早消息已被抽取式压缩，不是完整记录”。它是有损的：可能省略细节、上下文相互指代、工具结果等；换到上下文窗口更小的模型也可能仍然失败。它不会保证答案正确或任务等价。
 - 为免破坏协议，包含 `tool`/`function` 角色、`tool_calls`/`function_call` 或非文本内容的多模态消息时**原样发送，不压缩**；过短或只有一条消息也不压缩。当前界面只提供总开关，不做模型语义压缩或逐步重试式压缩。
 
-组合配置保存在同一份本机 `vault.json` 中，随保险库一起持久化；**路由名称、顺序、引用的密钥 ID、模型名、压缩开关与默认路由 ID 是明文元数据**，只有密钥字段和网关令牌是 DPAPI 密文。旧版本缺少 `compressOnFailover` 字段时默认开启；缺少 `defaultRouteId` 时视为未设置默认路由，不影响 `combo:` 路由。既有密钥、网关令牌与用量保留，升级无需重建。更完整的变更与边界见 [v0.3.3 发布说明](docs/RELEASE_NOTES_v0.3.3.md)。
+组合配置保存在同一份本机 `vault.json` 中，随保险库一起持久化；**路由名称、顺序、引用的密钥 ID、模型名、压缩开关与默认路由 ID 是明文元数据**，只有密钥字段和网关令牌是 DPAPI 密文。旧版本缺少 `compressOnFailover` 字段时默认开启；缺少 `defaultRouteId` 时视为未设置默认路由，不影响 `combo:` 路由。既有密钥、网关令牌与用量保留，升级无需重建。更完整的变更与边界见 [v0.3.4 发布说明](docs/RELEASE_NOTES_v0.3.4.md)。
 
 ## 安全边界（请先读）
 

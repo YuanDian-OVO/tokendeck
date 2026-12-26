@@ -1,5 +1,7 @@
 # TokenDeck v0.3.3 — auto 默认路由
 
+> **后来发现的问题**：本页的 v0.3.3 发行包虽然已经包含下述 `auto` 路由，但打包后的窗口、应用状态与 `/health` 仍把版本号显示为 `0.3.1`。请改用修复后的 [v0.3.4 发布说明](RELEASE_NOTES_v0.3.4.md) 与 [v0.3.4 发行包](https://github.com/YuanDian-OVO/tokendeck/releases/tag/v0.3.4)。
+
 发布日期：2026-12-26
 
 平台：Windows x64

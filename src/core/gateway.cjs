@@ -7,6 +7,7 @@ const { buildChatUrl } = require('./connectivity.cjs');
 const { HttpTransportError } = require('./http.cjs');
 const { upstreamAuthHeaders } = require('./upstream-auth.cjs');
 const { getProvider } = require('./providers.cjs');
+const { version: GATEWAY_VERSION } = require('../../package.json');
 const { compressMessagesForFailover, contextLengthError } = require('./context-compression.cjs');
 const {
   AUTO_MODEL_ID,
@@ -21,7 +22,6 @@ const {
 const GATEWAY_HOST = '127.0.0.1';
 const GATEWAY_MAX_BODY_BYTES = 1024 * 1024;
 const GATEWAY_HEADER_TIMEOUT_MS = 180000;
-const GATEWAY_VERSION = '0.3.3';
 const GATEWAY_FAILOVER_COOLDOWN_MS = 30000;
 const GATEWAY_USER_AGENT = `TokenDeck/${GATEWAY_VERSION}`;
 
