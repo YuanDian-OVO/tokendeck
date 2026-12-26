@@ -21,6 +21,7 @@ const { directoryView } = require('../core/directory.cjs');
 const { UserError, isHttpUrl, normalizePort } = require('../core/security.cjs');
 const { testConnectivity } = require('../core/connectivity.cjs');
 const { queryQuota } = require('../core/quota.cjs');
+const { ModelCatalog } = require('../core/model-catalog.cjs');
 
 const APP_NAME = 'TokenDeck';
 const APP_VERSION = '0.3.1';
@@ -34,6 +35,7 @@ if (dataDirOverride) app.setPath('userData', dataDirOverride);
 let mainWindow = null;
 let vault = null;
 let usage = null;
+let modelCatalog = null;
 let gateway = null;
 let dataDir = null;
 let gatewayStartError = null;
@@ -235,6 +237,17 @@ function registerIpc() {
     return {};
   });
 
+  handle('models:discover', async (_event, providerId) => {
+    if (typeof providerId !== 'string' || !providerId.trim()) {
+      throw new UserError('缺少要同步模型目录的服务商。');
+    }
+    const provider = getProvider(providerId);
+    if (!provider || !provider.modelCatalog) {
+      throw new UserError('这个服务商暂不支持在线同步免费模型。');
+    }
+    return { catalog: await modelCatalog.discover(providerId) };
+  });
+
   handle('routes:add', async (_event, input) => {
     vault.addRoute(input || {});
     broadcastState();
@@ -429,7 +442,8 @@ async function bootstrap() {
     return;
   }
 
-  gateway = new GatewayServer({ vault, usage });
+  modelCatalog = new ModelCatalog();
+  gateway = new GatewayServer({ vault, usage, modelCatalog });
   registerIpc();
   if (vault.getGatewayEnabled()) {
     try {

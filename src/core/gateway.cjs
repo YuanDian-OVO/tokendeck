@@ -23,9 +23,14 @@ const GATEWAY_VERSION = '0.3.1';
 const GATEWAY_FAILOVER_COOLDOWN_MS = 30000;
 const GATEWAY_USER_AGENT = `TokenDeck/${GATEWAY_VERSION}`;
 
-function adaptRequestBodyForProvider(body, providerId) {
+function adaptRequestBodyForProvider(body, providerId, modelOutputLimit = null) {
   const provider = getProvider(providerId);
-  const limit = Number(provider && provider.maxCompletionTokens);
+  const providerLimit = Number(provider && provider.maxCompletionTokens);
+  const modelLimit = Number(modelOutputLimit);
+  const valid = [];
+  if (Number.isFinite(providerLimit) && providerLimit > 0) valid.push(providerLimit);
+  if (Number.isFinite(modelLimit) && modelLimit > 0) valid.push(modelLimit);
+  const limit = valid.length ? Math.min(...valid) : NaN;
   if (!Number.isFinite(limit) || limit <= 0) return body;
   const next = { ...body };
   let changed = false;
@@ -297,11 +302,12 @@ function classifyStartError(error, port) {
  * an explicit user-configured route and may fail over before committing output.
  */
 class GatewayServer {
-  constructor({ vault, usage, fetchImpl = globalThis.fetch, now = () => Date.now() }) {
+  constructor({ vault, usage, fetchImpl = globalThis.fetch, now = () => Date.now(), modelCatalog = null }) {
     this.vault = vault;
     this.usage = usage;
     this.fetchImpl = fetchImpl;
     this.now = now;
+    this.modelCatalog = modelCatalog;
     this.server = null;
     this.port = null;
     this._sockets = new Set();
@@ -611,7 +617,10 @@ class GatewayServer {
       'User-Agent': GATEWAY_USER_AGENT,
       'X-Title': 'TokenDeck'
     };
-    const upstreamBody = JSON.stringify(body);
+    const modelOutputLimit = this.modelCatalog
+      ? this.modelCatalog.outputLimit(record.providerId, model)
+      : null;
+    const upstreamBody = JSON.stringify(adaptRequestBodyForProvider(body, record.providerId, modelOutputLimit));
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -967,7 +976,10 @@ class GatewayServer {
           'X-Title': 'TokenDeck'
         };
         attemptCompression = attemptUsesCompression ? compressionResult : null;
-        const adapted = adaptRequestBodyForProvider(forwardedBody, candidate.providerId);
+        const modelOutputLimit = this.modelCatalog
+          ? this.modelCatalog.outputLimit(candidate.providerId, candidate.model)
+          : null;
+        const adapted = adaptRequestBodyForProvider(forwardedBody, candidate.providerId, modelOutputLimit);
         const upstreamBody = JSON.stringify({ ...adapted, model: candidate.model });
         const controller = new AbortController();
         let timedOut = false;

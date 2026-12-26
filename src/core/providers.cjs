@@ -265,6 +265,7 @@ const PROVIDERS = Object.freeze([
     baseUrl: 'https://api.kilo.ai/api/gateway/v1',
     defaultModels: ['kilo-auto/free'],
     maxCompletionTokens: 32768,
+    modelCatalog: 'kilo-free',
     keyUrl: 'https://kilo.ai/gateway',
     docsUrl: 'https://kilo.ai/docs/gateway',
     note: '免登录 · 免费自动路由；匿名可用但仍可能限流或调整规则。提示词可能被记录并用于改进服务，不要发送敏感内容。可留空 Key，或填写自己的 Kilo 密钥。',

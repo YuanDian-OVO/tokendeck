@@ -12,6 +12,7 @@ const tokenDeck = {
   setKeyEnabled: (id, enabled) => invoke('keys:set-enabled', id, enabled),
   checkKey: (id) => invoke('keys:check', id),
   queryQuota: (id) => invoke('keys:quota', id),
+  discoverModels: (providerId) => invoke('models:discover', providerId),
   revealKey: (id) => invoke('keys:reveal', id),
   copyKey: (id) => invoke('keys:copy-secret', id),
   addRoute: (input) => invoke('routes:add', input),

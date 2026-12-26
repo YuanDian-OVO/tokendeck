@@ -323,6 +323,43 @@ export function KeyCard({
   );
 }
 
+const MAX_KEY_MODELS = 30;
+
+function parseModelIds(value) {
+  const seen = new Set();
+  const ids = [];
+  for (const raw of String(value ?? '').split(/[\n,，]+/)) {
+    const id = raw.trim();
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+function appendCatalogModels(currentText, catalogModels, limit = MAX_KEY_MODELS) {
+  const current = parseModelIds(currentText);
+  const full = current.length >= limit;
+  if (full) return { text: currentText, added: 0, full };
+  const seen = new Set(current);
+  const additions = [];
+  for (const model of catalogModels) {
+    const id = typeof model?.id === 'string' ? model.id.trim() : '';
+    if (!id || seen.has(id)) continue;
+    if (current.length + additions.length >= limit) break;
+    seen.add(id);
+    additions.push(id);
+  }
+  if (!additions.length) return { text: currentText, added: 0, full: false };
+  const base = String(currentText ?? '').replace(/\s+$/, '');
+  return {
+    text: `${base ? `${base}\n` : ''}${additions.join('\n')}`,
+    added: additions.length,
+    full: false
+  };
+}
+
 export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }) {
   const isEdit = mode === 'edit';
   const startProvider =
@@ -347,9 +384,14 @@ export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }
   const [showKey, setShowKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [catalogBusy, setCatalogBusy] = useState(false);
+  const [catalog, setCatalog] = useState(null);
+  const [catalogError, setCatalogError] = useState('');
+  const catalogSequence = useRef(0);
   const provider = providers.find((entry) => entry.id === form.providerId) || providers[0];
   const isKeylessProvider = Boolean(provider?.keyless);
   const title = isEdit ? '编辑入口' : '登记新入口';
+  const canDiscoverModels = provider?.modelCatalog === 'kilo-free';
 
   useEffect(() => {
     function handleKeyDown(event) {
@@ -373,6 +415,10 @@ export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }
     const nextId = event.target.value;
     const nextProvider = providers.find((entry) => entry.id === nextId);
     if (!nextProvider) return;
+    catalogSequence.current += 1;
+    setCatalogBusy(false);
+    setCatalog(null);
+    setCatalogError('');
     setForm((previous) => ({
       ...previous,
       providerId: nextId,
@@ -380,6 +426,42 @@ export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }
       models: nextProvider.defaultModels.join('\n')
     }));
     if (error) setError('');
+  }
+
+  async function handleDiscoverModels() {
+    if (catalogBusy || saving || !canDiscoverModels) return;
+    const sequence = ++catalogSequence.current;
+    setCatalogBusy(true);
+    setCatalog(null);
+    setCatalogError('');
+    try {
+      if (typeof api?.discoverModels !== 'function') {
+        throw new Error('当前版本不支持在线同步，请重启应用后再试。');
+      }
+      const response = await api.discoverModels(form.providerId);
+      const result = unwrapResult(response, '免费模型目录同步失败。');
+      const nextCatalog = result.catalog;
+      if (!nextCatalog || !Array.isArray(nextCatalog.models)) {
+        throw new Error('模型目录返回格式不完整，请稍后再试。');
+      }
+      if (sequence !== catalogSequence.current) return;
+      const merged = appendCatalogModels(form.models, nextCatalog.models);
+      if (merged.added > 0) {
+        setForm((previous) => ({ ...previous, models: merged.text }));
+      }
+      setCatalog({
+        found: nextCatalog.models.length,
+        added: merged.added,
+        full: merged.full,
+        fetchedAt: nextCatalog.fetchedAt,
+        warning: nextCatalog.warning || ''
+      });
+    } catch (discoverError) {
+      if (sequence !== catalogSequence.current) return;
+      setCatalogError(discoverError.message || '免费模型目录同步失败，请稍后再试。');
+    } finally {
+      if (sequence === catalogSequence.current) setCatalogBusy(false);
+    }
   }
 
   async function handleSubmit(event) {
@@ -532,7 +614,7 @@ export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }
             </small>
           </label>
 
-          <label className="field">
+          <div className="field">
             <span>模型 ID</span>
             <textarea
               rows={3}
@@ -540,10 +622,47 @@ export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }
               onChange={(event) => updateField('models', event.target.value)}
               placeholder={'每行一个，或用逗号分隔，例如：\ndeepseek-chat\ndeepseek-reasoner'}
               spellCheck={false}
-              disabled={saving}
+              disabled={saving || catalogBusy}
+              aria-label="模型 ID"
             />
+            {canDiscoverModels ? (
+              <div className="model-catalog-tools">
+                <button
+                  type="button"
+                  className="btn btn-soft btn-small"
+                  onClick={handleDiscoverModels}
+                  disabled={saving || catalogBusy}
+                >
+                  <RefreshCw size={13} className={cx(catalogBusy && 'spin')} />
+                  {catalogBusy ? '正在同步…' : '同步 Kilo 免费模型'}
+                </button>
+                <span
+                  className={cx(
+                    'model-catalog-status',
+                    catalog?.warning && 'is-warn',
+                    catalog && !catalog.warning && 'is-ok',
+                    catalogError && 'is-error'
+                  )}
+                  aria-live="polite"
+                >
+                  {catalogBusy
+                    ? '正在读取 Kilo 公开目录，不会发送你的 Key…'
+                    : catalogError
+                      ? catalogError
+                      : catalog?.warning
+                        ? `${catalog.warning} · 已加入 ${catalog.added} 个`
+                        : catalog
+                          ? catalog.full
+                            ? `已获取 ${catalog.found} 个免费模型，但当前列表已满 ${MAX_KEY_MODELS} 个。`
+                            : catalog.added > 0
+                              ? `已获取 ${catalog.found} 个免费模型，加入 ${catalog.added} 个 · ${formatDateTime(catalog.fetchedAt)}`
+                              : `已获取 ${catalog.found} 个免费模型 · 当前列表已包含 · ${formatDateTime(catalog.fetchedAt)}`
+                          : '公开目录会变化；同步只补充当前列表，保存后生效。'}
+                </span>
+              </div>
+            ) : null}
             <small>测活使用列表里的第一个模型；网关只会把包含该模型的请求路由到这把密钥。编辑时清空列表会让它无法被路由。</small>
-          </label>
+          </div>
 
           <div className="provider-note">
             <span>{provider?.note || 'OpenAI 兼容接口'}</span>
@@ -554,7 +673,7 @@ export function KeyFormModal({ mode, initial, providers, api, onClose, onSaved }
             <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
               取消
             </button>
-            <button type="submit" className="btn btn-primary" disabled={saving}>
+            <button type="submit" className="btn btn-primary" disabled={saving || catalogBusy}>
               <Lock size={15} />
               {saving ? '正在保存…' : isEdit ? '保存修改' : '加密保存'}
             </button>

@@ -398,6 +398,20 @@ async function main() {
         removeRoute: () => ok(),
         checkKey: () => ok({ result: { ok: true, status: 'ok', httpStatus: 200, detail: '演示模式', model: 'demo', providerId: 'deepseek' } }),
         queryQuota: () => ok({ result: { ok: true, supported: true, summary: '演示模式', items: [] } }),
+        discoverModels: () => ok({
+          catalog: {
+            providerId: 'kilo',
+            fetchedAt: Date.now(),
+            cached: false,
+            stale: false,
+            models: [
+              { id: 'kilo-auto/free', name: 'Kilo Auto Free', contextLength: 256000, maxOutputTokens: 32768 },
+              { id: 'nvidia/nemotron-3.5-lightning:free', name: 'Nemotron Lightning', contextLength: 1000000, maxOutputTokens: 65000 },
+              { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', name: 'Nemotron Ultra', contextLength: 1000000, maxOutputTokens: 65536 },
+              { id: 'scaledown/toolcall:free', name: 'Tool Call', contextLength: 1000000, maxOutputTokens: 900000 }
+            ]
+          }
+        }),
         revealKey: () => Promise.resolve({ ok: false, error: '界面预览使用合成数据。' }),
         copyKey: () => ok(),
         setGatewayEnabled: () => ok(),
@@ -493,6 +507,40 @@ async function main() {
     await page.screenshot({ path: path.join(outDir, 'key-form.png') });
     console.log('captured key-form.png');
 
+    await page.locator('.key-modal select').selectOption('kilo');
+    await page.getByRole('button', { name: '同步 Kilo 免费模型' }).click();
+    await page.waitForFunction(() => {
+      const status = document.querySelector('.model-catalog-status');
+      return status && status.textContent.includes('已获取');
+    });
+    const syncedModels = await page.locator('.key-modal textarea').inputValue();
+    if (!syncedModels.includes('nvidia/nemotron-3.5-lightning:free')) {
+      throw new Error('Kilo 免费模型同步后没有补进模型 ID 输入框。');
+    }
+    const catalogLayout = await page.evaluate(() => {
+      const modal = document.querySelector('.key-modal');
+      const tools = document.querySelector('.model-catalog-tools');
+      const status = document.querySelector('.model-catalog-status');
+      return {
+        modalClientWidth: modal.clientWidth,
+        modalScrollWidth: modal.scrollWidth,
+        toolsClientWidth: tools.clientWidth,
+        toolsScrollWidth: tools.scrollWidth,
+        statusHeight: Math.round(status.getBoundingClientRect().height)
+      };
+    });
+    if (
+      catalogLayout.modalScrollWidth > catalogLayout.modalClientWidth + 1 ||
+      catalogLayout.toolsScrollWidth > catalogLayout.toolsClientWidth + 1 ||
+      catalogLayout.statusHeight > 60
+    ) {
+      throw new Error(`Kilo 模型同步控件布局溢出：${JSON.stringify(catalogLayout)}`);
+    }
+    console.log('layout kilo-catalog:', JSON.stringify(catalogLayout));
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: path.join(outDir, 'key-form-kilo.png') });
+    console.log('captured key-form-kilo.png');
+
     await page.keyboard.press('Escape');
     await page.waitForSelector('.modal-backdrop', { state: 'detached' });
     await page.evaluate(() => { window.location.hash = '#routes'; });
@@ -505,7 +553,7 @@ async function main() {
     console.log('captured route-form.png');
 
     if (errors.length) throw new Error(`界面渲染时出现错误：\n${errors.join('\n')}`);
-    console.log(`UI preview OK: ${routes.length + 2} screenshots rendered in headless Edge from the production build with synthetic demo data.`);
+    console.log(`UI preview OK: ${routes.length + 3} screenshots rendered in headless Edge from the production build with synthetic demo data.`);
   } finally {
     await browser.close();
     await new Promise((resolve) => server.close(resolve));
