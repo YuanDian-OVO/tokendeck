@@ -9,9 +9,12 @@ const { VaultStore } = require('../src/core/vault.cjs');
 const { FakeSecretBox } = require('../src/core/secret-box.cjs');
 const {
   AUTO_MODEL_ID,
+  DEFAULT_ROUTE_MIN_OUTPUT_TOKENS,
+  MAX_ROUTE_MIN_OUTPUT_TOKENS,
   routeAlias,
   isAutoModel,
   normalizeRouteName,
+  normalizeRouteMinOutputTokens,
   normalizeRouteSteps,
   findRoute,
   routeCandidates,
@@ -183,4 +186,39 @@ test('auto is reserved and a default route survives reload until it is removed o
   reopened.setDefaultRouteId(later.id);
   assert.equal(reopened.setDefaultRouteId(null), null);
   assert.equal(reopened.getDefaultRouteId(), null);
+});
+
+test('route output floor defaults to 512, validates persisted values, and accepts zero', (t) => {
+  assert.equal(DEFAULT_ROUTE_MIN_OUTPUT_TOKENS, 512);
+  assert.equal(MAX_ROUTE_MIN_OUTPUT_TOKENS, 8192);
+  assert.equal(normalizeRouteMinOutputTokens(undefined), 512);
+  assert.equal(normalizeRouteMinOutputTokens(null), 512);
+  assert.equal(normalizeRouteMinOutputTokens(0), 0);
+  assert.equal(normalizeRouteMinOutputTokens('2048'), 2048);
+  assert.throws(() => normalizeRouteMinOutputTokens(-1), /0 到 8192/);
+  assert.throws(() => normalizeRouteMinOutputTokens(513.5), /0 到 8192/);
+  assert.throws(() => normalizeRouteMinOutputTokens(8193), /0 到 8192/);
+  assert.throws(() => normalizeRouteMinOutputTokens('lots'), /0 到 8192/);
+
+  const f = fixture(t);
+  const a = addKey(f.store, 'Alpha', ['m1']);
+  const b = addKey(f.store, 'Bravo', ['m2']);
+  const route = f.store.addRoute({
+    name: 'budgeted',
+    steps: [
+      { keyId: a.id, model: 'm1' },
+      { keyId: b.id, model: 'm2' }
+    ],
+    minOutputTokens: 1024
+  });
+  assert.equal(route.minOutputTokens, 1024);
+  assert.equal(f.store.updateRoute(route.id, { name: 'renamed' }).minOutputTokens, 1024);
+  assert.equal(f.store.updateRoute(route.id, { minOutputTokens: 0 }).minOutputTokens, 0);
+  assert.throws(() => f.store.updateRoute(route.id, { minOutputTokens: 9000 }), /0 到 8192/);
+
+  const raw = JSON.parse(fs.readFileSync(f.filePath, 'utf8'));
+  delete raw.routes[0].minOutputTokens;
+  fs.writeFileSync(f.filePath, JSON.stringify(raw));
+  const reopened = new VaultStore({ filePath: f.filePath, secretBox: new FakeSecretBox() }).load();
+  assert.equal(reopened.listRouteRecords()[0].minOutputTokens, 512);
 });

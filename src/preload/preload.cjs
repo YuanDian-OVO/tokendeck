@@ -24,6 +24,7 @@ const tokenDeck = {
   setGatewayPort: (port) => invoke('gateway:set-port', port),
   rotateGatewayToken: () => invoke('gateway:rotate-token'),
   copyGatewayToken: () => invoke('gateway:copy-token'),
+  clearRouteCooldown: (keyId, model) => invoke('gateway:clear-cooldown', keyId, model),
   clearUsage: () => invoke('usage:clear'),
   copyText: (text) => invoke('app:copy-text', text),
   openExternal: (url) => invoke('app:open-external', url),

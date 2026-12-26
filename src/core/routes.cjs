@@ -6,6 +6,8 @@ const ROUTE_PREFIX = 'combo:';
 const AUTO_MODEL_ID = 'auto';
 const MAX_ROUTES = 30;
 const MAX_ROUTE_STEPS = 8;
+const DEFAULT_ROUTE_MIN_OUTPUT_TOKENS = 512;
+const MAX_ROUTE_MIN_OUTPUT_TOKENS = 8192;
 const FAILOVER_HTTP_STATUSES = new Set([401, 403, 404, 408, 409, 425, 429]);
 
 function routeAlias(name) {
@@ -95,11 +97,29 @@ function isFailoverStatus(status) {
   return Number.isInteger(status) && (FAILOVER_HTTP_STATUSES.has(status) || status >= 500);
 }
 
+function normalizeRouteMinOutputTokens(value) {
+  if (value === undefined || value === null) return DEFAULT_ROUTE_MIN_OUTPUT_TOKENS;
+  if (typeof value === 'string' && value.trim() === '') {
+    throw new UserError(
+      `最低输出预算必须是 0 到 ${MAX_ROUTE_MIN_OUTPUT_TOKENS} 之间的整数（0 表示不保底）。`
+    );
+  }
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_ROUTE_MIN_OUTPUT_TOKENS) {
+    throw new UserError(
+      `最低输出预算必须是 0 到 ${MAX_ROUTE_MIN_OUTPUT_TOKENS} 之间的整数（0 表示不保底）。`
+    );
+  }
+  return parsed;
+}
+
 module.exports = {
   ROUTE_PREFIX,
   AUTO_MODEL_ID,
   MAX_ROUTES,
   MAX_ROUTE_STEPS,
+  DEFAULT_ROUTE_MIN_OUTPUT_TOKENS,
+  MAX_ROUTE_MIN_OUTPUT_TOKENS,
   FAILOVER_HTTP_STATUSES,
   routeAlias,
   isAutoModel,
@@ -107,5 +127,6 @@ module.exports = {
   normalizeRouteSteps,
   findRoute,
   routeCandidates,
-  isFailoverStatus
+  isFailoverStatus,
+  normalizeRouteMinOutputTokens
 };

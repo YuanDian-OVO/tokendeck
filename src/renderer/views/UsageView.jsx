@@ -278,7 +278,7 @@ export default function UsageView({ state, goKeys, showToast }) {
                     <th>密钥 / 服务商</th>
                     <th>模型</th>
                     <th>Tokens</th>
-                    <th>耗时</th>
+                    <th title="总耗时 = 请求总时长（路由为多次尝试合计）；下方拆分上游等待、压缩与本地处理">耗时</th>
                     <th>结果</th>
                   </tr>
                 </thead>
@@ -317,7 +317,20 @@ export default function UsageView({ state, goKeys, showToast }) {
                               </>
                             )}
                           </td>
-                          <td>{formatDuration(call.durationMs)}</td>
+                          <td className="calls-duration">
+                            <span>{formatDuration(call.durationMs)}</span>
+                            {call.upstreamMs !== null && call.upstreamMs !== undefined ? (
+                              <small className="call-timing-breakdown">
+                                上游 {formatDuration(call.upstreamMs)}
+                                {call.compressionMs > 0
+                                  ? ` · 压缩 ${formatDuration(call.compressionMs)}`
+                                  : ''}
+                                {call.overheadMs !== null && call.overheadMs !== undefined
+                                  ? ` · 本地 ${formatDuration(call.overheadMs)}`
+                                  : ''}
+                              </small>
+                            ) : null}
+                          </td>
                           <td>
                             <span className={cx('call-result', call.ok ? 'is-ok' : 'is-fail')} title={call.error || ''}>
                               {call.ok ? '成功' : '失败'}
@@ -366,6 +379,13 @@ export default function UsageView({ state, goKeys, showToast }) {
                                         {attempt.compressed
                                           ? ` · 压缩 ${formatNumber(attempt.contextBeforeChars || 0)} → ${formatNumber(attempt.contextAfterChars || 0)} 字符`
                                           : ''}
+                                        {attempt.upstreamMs !== null && attempt.upstreamMs !== undefined
+                                          ? ` · 上游 ${formatDuration(attempt.upstreamMs)}`
+                                          : ''}
+                                        {attempt.compressionMs !== null &&
+                                        attempt.compressionMs !== undefined
+                                          ? ` · 压缩 ${formatDuration(attempt.compressionMs)}`
+                                          : ''}
                                       </span>
                                       <span className="call-attempt-error" title={attempt.error || ''}>
                                         {attempt.ok ? '上游已返回成功响应' : attempt.error || '未记录失败原因'}
@@ -374,7 +394,7 @@ export default function UsageView({ state, goKeys, showToast }) {
                                   ))}
                                 </ol>
                                 <p className="call-attempts-note">
-                                  每一段都使用该段自己的密钥与模型；失败前的上游请求可能已经计费。这里只记录元数据，不含提示词或回复正文。
+                                  每一段都使用该段自己的密钥与模型；失败前的上游请求可能已经计费。总耗时下方的“上游”为各次等待合计，“本地”为其余本地处理，“压缩”单独列出。这里只记录元数据，不含提示词或回复正文。
                                 </p>
                               </div>
                             </td>

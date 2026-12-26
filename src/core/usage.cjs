@@ -26,6 +26,12 @@ function sanitizeAttempts(input) {
     httpStatus: attempt && Number.isInteger(attempt.httpStatus) ? attempt.httpStatus : null,
     durationMs:
       attempt && Number.isFinite(attempt.durationMs) ? Math.max(0, Math.round(attempt.durationMs)) : null,
+    upstreamMs:
+      attempt && Number.isFinite(attempt.upstreamMs) ? Math.max(0, Math.round(attempt.upstreamMs)) : null,
+    compressionMs:
+      attempt && Number.isFinite(attempt.compressionMs)
+        ? Math.max(0, Math.round(attempt.compressionMs))
+        : null,
     error: attempt && attempt.error ? String(attempt.error).slice(0, 220) : null,
     compressed: Boolean(attempt && attempt.compressed),
     contextBeforeChars:
@@ -123,6 +129,10 @@ class UsageStore {
       ok: Boolean(entry.ok),
       httpStatus: Number.isInteger(entry.httpStatus) ? entry.httpStatus : null,
       durationMs: Number.isFinite(entry.durationMs) ? Math.max(0, Math.round(entry.durationMs)) : null,
+      upstreamMs: Number.isFinite(entry.upstreamMs) ? Math.max(0, Math.round(entry.upstreamMs)) : null,
+      compressionMs:
+        Number.isFinite(entry.compressionMs) ? Math.max(0, Math.round(entry.compressionMs)) : null,
+      overheadMs: Number.isFinite(entry.overheadMs) ? Math.max(0, Math.round(entry.overheadMs)) : null,
       promptTokens: Number.isFinite(entry.promptTokens) ? entry.promptTokens : null,
       completionTokens: Number.isFinite(entry.completionTokens) ? entry.completionTokens : null,
       totalTokens: Number.isFinite(entry.totalTokens) ? entry.totalTokens : null,

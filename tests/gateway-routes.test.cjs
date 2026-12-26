@@ -10,7 +10,10 @@ const { UsageStore, sanitizeAttempts } = require('../src/core/usage.cjs');
 const { FakeSecretBox } = require('../src/core/secret-box.cjs');
 const {
   GatewayServer,
+  applyRouteMinOutputTokens,
+  contentHasVisibleAnswer,
   createStreamProbe,
+  emptyCompletionReason,
   feedStreamProbe,
   inspectChatChunk
 } = require('../src/core/gateway.cjs');
@@ -516,6 +519,8 @@ test('attempt metadata sanitizer removes unknown fields and caps the trail', () 
       ok: false,
       httpStatus: 429,
       durationMs: 13,
+      upstreamMs: null,
+      compressionMs: null,
       error: 'limited',
       compressed: false,
       contextBeforeChars: null,
@@ -617,4 +622,181 @@ test('a context-length 400 fails over with a compressed request instead of stopp
   assert.equal(recorded.attempts.length, 2);
   assert.equal(recorded.attempts[0].httpStatus, 400);
   assert.equal(recorded.attempts[1].compressed, true);
+});
+
+test('routed output budget raises tiny or missing limits, but never lowers a sufficient limit', () => {
+  const narrow = { max_tokens: 32 };
+  const widened = applyRouteMinOutputTokens(narrow, 512);
+  assert.deepEqual(widened, { max_tokens: 512 });
+  assert.equal(narrow.max_tokens, 32);
+
+  assert.deepEqual(applyRouteMinOutputTokens({ max_tokens: 1024 }, 512), {
+    max_tokens: 1024
+  });
+  assert.deepEqual(applyRouteMinOutputTokens({}, 512), {
+    max_completion_tokens: 512
+  });
+  assert.deepEqual(
+    applyRouteMinOutputTokens({ max_completion_tokens: 64, max_tokens: 32 }, 512),
+    { max_completion_tokens: 512, max_tokens: 512 }
+  );
+  const unchanged = { max_tokens: 32 };
+  assert.equal(applyRouteMinOutputTokens(unchanged, 0), unchanged);
+});
+
+test('empty completion detection ignores hidden reasoning and accepts text or tool calls', () => {
+  const emptyReason = emptyCompletionReason({
+    choices: [
+      {
+        message: { role: 'assistant', content: '', reasoning_content: 'hidden reasoning only' },
+        finish_reason: 'length'
+      }
+    ]
+  });
+  assert.match(emptyReason, /空回答/);
+  assert.match(emptyReason, /finish_reason=length/);
+  assert.match(emptyCompletionReason({ choices: [{ message: { content: '   ' } }] }), /空回答/);
+  assert.match(emptyCompletionReason(null), /无法解析/);
+  assert.match(emptyCompletionReason({ choices: [] }), /空回答/);
+
+  assert.equal(
+    emptyCompletionReason({
+      choices: [{ message: { role: 'assistant', content: 'visible answer' }, finish_reason: 'stop' }]
+    }),
+    null
+  );
+  assert.equal(
+    emptyCompletionReason({
+      choices: [{ message: { content: [{ type: 'text', text: 'visible part' }] } }]
+    }),
+    null
+  );
+  assert.equal(
+    emptyCompletionReason({
+      choices: [{ message: { content: null, tool_calls: [{ id: 'call-1', type: 'function' }] } }]
+    }),
+    null
+  );
+  assert.equal(contentHasVisibleAnswer([{ type: 'image_url', image_url: { url: 'x' } }]), true);
+  assert.equal(contentHasVisibleAnswer([]), false);
+});
+
+test('a reasoning-only 200 fails over with the 512 output floor, records timing, and can clear cooldown', async (t) => {
+  const seen = [];
+  const f = await setup(t, async (url, options) => {
+    const forwarded = JSON.parse(options.body);
+    seen.push(forwarded);
+    if (forwarded.model === 'model-one') {
+      return jsonResponse(200, {
+        id: 'chatcmpl-empty',
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: '', reasoning_content: 'spent all tokens thinking' },
+            finish_reason: 'length'
+          }
+        ],
+        usage: { prompt_tokens: 4, completion_tokens: 32, total_tokens: 36 }
+      });
+    }
+    return success('model-two');
+  });
+
+  const response = await chat(f, { model: 'combo:daily', max_tokens: 32 });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).choices[0].message.content, 'model-two ok');
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].max_tokens, 512);
+  assert.equal('max_completion_tokens' in seen[0], false);
+  assert.equal(seen[1].max_tokens, 512);
+  assert.equal('max_completion_tokens' in seen[1], false);
+
+  let calls = f.usage.listCalls();
+  const recorded = calls.find((call) => call.routeName === 'daily');
+  assert.equal(recorded.ok, true);
+  assert.equal(recorded.attempts.length, 2);
+  assert.equal(recorded.attempts[0].ok, false);
+  assert.equal(recorded.attempts[0].httpStatus, 200);
+  assert.match(recorded.attempts[0].error, /空回答/);
+  assert.match(recorded.attempts[0].error, /finish_reason=length/);
+  assert.equal(recorded.attempts[1].ok, true);
+  for (const field of ['durationMs', 'upstreamMs', 'compressionMs', 'overheadMs']) {
+    assert.equal(Number.isInteger(recorded[field]), true, `top-level ${field}`);
+    assert.ok(recorded[field] >= 0);
+  }
+  assert.ok(recorded.upstreamMs <= recorded.durationMs);
+  for (const attempt of recorded.attempts) {
+    assert.equal(Number.isInteger(attempt.upstreamMs), true);
+    assert.equal(Number.isInteger(attempt.compressionMs), true);
+    assert.ok(attempt.upstreamMs >= 0);
+  }
+
+  let cooldowns = f.gateway.cooldownSnapshot();
+  assert.equal(cooldowns.length, 1);
+  assert.equal(cooldowns[0].keyId, f.primary.id);
+  assert.equal(cooldowns[0].model, 'model-one');
+  assert.equal(cooldowns[0].httpStatus, 200);
+  assert.match(cooldowns[0].reason, /finish_reason=length/);
+  assert.ok(cooldowns[0].remainingMs > 0);
+
+  assert.equal(f.gateway.clearCooldown(f.primary.id, 'model-one'), true);
+  cooldowns = f.gateway.cooldownSnapshot();
+  assert.equal(cooldowns.length, 0);
+  const afterClear = await chat(f, { model: 'combo:daily' });
+  assert.equal(afterClear.status, 200);
+  assert.equal(seen[2].model, 'model-one');
+  assert.equal(seen[3].model, 'model-two');
+  calls = f.usage.listCalls();
+  assert.equal(calls.filter((call) => call.routeName === 'daily').length, 2);
+});
+
+test('all empty non-streaming candidates return a structured empty_response failure', async (t) => {
+  const f = await setup(t, async () =>
+    jsonResponse(200, {
+      id: 'chatcmpl-empty',
+      choices: [
+        {
+          index: 0,
+          message: { role: 'assistant', content: '', reasoning_content: 'only thinking' },
+          finish_reason: 'length'
+        }
+      ],
+      usage: { prompt_tokens: 4, completion_tokens: 64, total_tokens: 68 }
+    })
+  );
+
+  const response = await chat(f, { model: 'combo:daily' });
+  assert.equal(response.status, 502);
+  const body = await response.json();
+  assert.equal(body.error.type, 'gateway_error');
+  assert.equal(body.error.code, 'empty_response');
+  assert.match(body.error.message, /候选均返回了空回答/);
+  assert.match(body.error.message, /最低输出预算/);
+  const recorded = f.usage.listCalls()[0];
+  assert.equal(recorded.ok, false);
+  assert.match(recorded.error, /空回答/);
+  assert.equal(recorded.attempts.length, 2);
+  assert.equal(recorded.attempts.every((attempt) => attempt.ok === false), true);
+  assert.equal(recorded.attempts.every((attempt) => attempt.httpStatus === 200), true);
+  assert.equal(f.gateway.cooldownSnapshot().length, 2);
+});
+
+test('a route can explicitly disable its output floor while empty-answer failover still works', async (t) => {
+  const seen = [];
+  const f = await setup(t, async (url, options) => {
+    const forwarded = JSON.parse(options.body);
+    seen.push(forwarded);
+    if (forwarded.model === 'model-one') {
+      return jsonResponse(200, {
+        choices: [{ message: { content: '' }, finish_reason: 'stop' }]
+      });
+    }
+    return success('model-two');
+  });
+  f.vault.updateRoute(f.route.id, { minOutputTokens: 0 });
+  const response = await chat(f, { model: 'combo:daily', max_tokens: 32 });
+  assert.equal(response.status, 200);
+  assert.equal(seen[0].max_tokens, 32);
+  assert.equal(seen[0].max_completion_tokens, undefined);
+  assert.equal(seen[1].max_tokens, 32);
 });

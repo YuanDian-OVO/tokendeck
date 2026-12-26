@@ -3441,6 +3441,19 @@ p {
   font-size: 10px !important;
 }
 
+.calls-duration {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.calls-table td .call-timing-breakdown {
+  max-width: 175px;
+  font-size: 9px;
+  line-height: 1.5;
+  color: #8e899f;
+  white-space: normal;
+}
+
 .is-muted {
   color: #a6a2b0;
 }
@@ -4263,6 +4276,23 @@ p {
   background: #efede9;
 }
 
+.route-budget-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 1.5;
+  color: #226b73;
+  background: #e5f3f3;
+  border-radius: 999px;
+}
+
+.route-budget-tag.is-off {
+  color: #716d7e;
+  background: #efede9;
+}
+
 .route-default-tag {
   display: inline-flex;
   gap: 4px;
@@ -4432,6 +4462,90 @@ p {
 
 .route-step-status.is-down {
   color: #9a691f;
+}
+
+.route-step-status.is-cooling {
+  color: #9a691f;
+  font-weight: 650;
+}
+
+.route-cooldowns {
+  margin-top: 11px;
+  padding: 10px 12px;
+  background: #fffaf0;
+  border: 1px solid #f0dfbf;
+  border-radius: 11px;
+}
+
+.route-cooldown-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 10.5px;
+  color: #7b5d28;
+}
+
+.route-cooldown-head strong {
+  font-weight: 680;
+}
+
+.route-cooldown-head span {
+  color: #99866b;
+}
+
+.route-cooldowns ul {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
+}
+
+.route-cooldowns li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 10px;
+  align-items: center;
+  padding-top: 7px;
+  border-top: 1px solid #f0e6d5;
+}
+
+.route-cooldowns li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.route-cooldown-copy {
+  display: flex;
+  flex: 1 1 230px;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.route-cooldown-copy strong {
+  overflow-wrap: anywhere;
+  font-size: 10.5px;
+  font-weight: 650;
+  color: #5d4a2f;
+}
+
+.route-cooldown-copy small {
+  overflow-wrap: anywhere;
+  font-size: 10px;
+  line-height: 1.5;
+  color: #8b7b64;
+}
+
+.route-cooldown-time {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: #8a6a36;
+  white-space: nowrap;
 }
 
 .route-card-foot {
@@ -4628,6 +4742,12 @@ p {
   font-size: 10px;
   line-height: 1.6;
   color: #827b96;
+}
+
+.route-budget-field input {
+  width: 130px;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
 }
 
 .route-modal .modal-actions {

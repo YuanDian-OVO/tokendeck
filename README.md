@@ -4,11 +4,11 @@
 
 TokenDeck 是一个面向 Windows 的本地优先（local-first）API Key 工作台：用 Windows DPAPI 加密保存密钥，真实测活、查询可得的余额，并提供核对过来源的免费 API 目录、一个只监听回环地址的 OpenAI 兼容本地网关，以及本地用量看板。网关既可以使用你带入的 Key，也可以使用免登录的公共入口；组合路由会按你排好的顺序自动换线，也可以把一条路由设为默认后用 `model: auto` 调用，并可在换线时本地压短较早的上下文。
 
-> 当前版本：**0.3.4（修复打包版本显示，完成 auto 真实链路验收）**。这是一个小型本地工具，尚未经过独立安全审计，也没有签名安装包。可以用 `npm run package` 生成一个未签名的 Windows x64 可执行目录（见下文）。
+> 当前版本：**0.4.0（最低输出预算、空回答换线与冷却可视化）**。这是一个小型本地工具，尚未经过独立安全审计；没有签名安装器，也不是公信代码签名。发行 exe 已用自签名开发证书做 Authenticode 签名（本机手动信任前仍不是受信发布者）。可以用 `npm run package` 生成 Windows x64 可执行目录；带 `TOKENDECK_SIGN_THUMBPRINT` 时签名，否则输出未签名包（见下文）。
 
-## 下载（v0.3.4）
+## 下载（v0.4.0）
 
-[GitHub Release v0.3.4](https://github.com/YuanDian-OVO/tokendeck/releases/tag/v0.3.4) 提供 `TokenDeck-0.3.4-win32-x64-unsigned.zip`（158,743,476 bytes）。它是**未签名**的 Windows x64 应用目录包；解压到普通用户目录后运行 `TokenDeck.exe`，不是安装器，首次运行可能触发 SmartScreen。SHA-256：`E9F5826329EC86A49D7B8D324DEC0A1579F8E3E53B2157E2FC30CF79D4C508ED`。完整说明和校验方法见 [v0.3.4 发布说明](docs/RELEASE_NOTES_v0.3.4.md)。[v0.3.3 发布说明](docs/RELEASE_NOTES_v0.3.3.md)（该版 zip 的窗口与状态接口会误报 0.3.1，已被 v0.3.4 替代）、[v0.3.2 发布说明](docs/RELEASE_NOTES_v0.3.2.md)、[v0.3.1 发布说明](docs/RELEASE_NOTES_v0.3.1.md)、[v0.3.0 发布说明](docs/RELEASE_NOTES_v0.3.0.md)、[v0.2.0 发布说明](docs/RELEASE_NOTES_v0.2.0.md) 与 [v0.1.0 发布说明](docs/RELEASE_NOTES_v0.1.0.md) 保留为历史记录。
+[GitHub Release v0.4.0](https://github.com/YuanDian-OVO/tokendeck/releases/tag/v0.4.0) 提供 `TokenDeck-0.4.0-win32-x64-self-signed.zip`（158,756,425 bytes）。它是 Windows x64 应用目录包（不是安装器），其中 `TokenDeck.exe` 已由 `CN=TokenDeck Development Code Signing` 自签名开发证书做 Authenticode 签名并带 DigiCert 时间戳；自签证书不在 Windows 公共信任链，首次运行仍可能触发 SmartScreen，其他电脑仍会把它当作未知发布者。解压到普通用户目录后运行 `TokenDeck.exe`。SHA-256：`841CED8DB65F6C838B4F6FF923F88438F4C314C57DA6BD8C6D0BA9500AB58188`。签名者证书指纹（SHA-1）：`A148D4AE0DC0EDCBFF5B96A79EEC8A33227CDB39`，可核对同 Release 的 `TokenDeck-Development-CodeSigning.cer` 或仓库中的 [开发签名证书](docs/TokenDeck-Development-CodeSigning.cer)（SHA-256 `DA959340BF4FE0A2BAE9DC702279E63A83EB850226A3A05985872C5D700BF27C`）。完整说明和校验方法见 [v0.4.0 发布说明](docs/RELEASE_NOTES_v0.4.0.md)。[v0.3.4 发布说明](docs/RELEASE_NOTES_v0.3.4.md)（上一版，完成 `auto` 真实链路验收）、[v0.3.3 发布说明](docs/RELEASE_NOTES_v0.3.3.md)（该版 zip 的窗口与状态接口会误报 0.3.1，已被 v0.3.4 替代）、[v0.3.2 发布说明](docs/RELEASE_NOTES_v0.3.2.md)、[v0.3.1 发布说明](docs/RELEASE_NOTES_v0.3.1.md)、[v0.3.0 发布说明](docs/RELEASE_NOTES_v0.3.0.md)、[v0.2.0 发布说明](docs/RELEASE_NOTES_v0.2.0.md) 与 [v0.1.0 发布说明](docs/RELEASE_NOTES_v0.1.0.md) 保留为历史记录。
 
 ![TokenDeck 总览界面（合成演示数据，不是 Electron 实机截图）](docs/screenshots/overview.png)
 
@@ -20,11 +20,12 @@ TokenDeck 是一个面向 Windows 的本地优先（local-first）API Key 工作
 - **真实测活与余额**：对 OpenAI 兼容端点发送一次很小的真实请求来确认密钥可用；支持的服务商可查询余额，其余明确显示“不支持/未查询”，不伪造数字。
 - **免费 API 目录**：内置 11 条来自公开目录快照的服务商/平台条目，可按地区和“无需信用卡”筛选；每条带来源与核对日期，并醒目标注“静态快照、可能过期”。
 - **统一调用入口**：本机 OpenAI 兼容网关（默认 `http://127.0.0.1:8787/v1`），提供 `/v1/models` 和 `/v1/chat/completions`（含流式）；只监听 `127.0.0.1`，要求 Bearer 令牌。
-- **组合路由与自动换线**：在界面里把自己的 Key 或免登录入口按优先级排好（第一、第二、第三……）。客户端显式使用 `combo:名称`，或用保留别名 `auto` 调用已设为默认的路由时，网关按顺序尝试，前一个不可用（连接失败、限流、服务错误，或明确的上下文超限）或换线后仍没有响应内容时，立即请求下一个。每段尝试、成功/失败、耗时与 HTTP 状态都会留下记录；普通模型名仍走原来的直连行为。
+- **组合路由与自动换线**：在界面里把自己的 Key 或免登录入口按优先级排好（第一、第二、第三……）。客户端显式使用 `combo:名称`，或用保留别名 `auto` 调用已设为默认的路由时，网关按顺序尝试，前一个不可用（连接失败、限流、服务错误、明确的上下文超限，或非流式 HTTP 200 但没有可见正文/工具调用）时，立即请求下一个。每段尝试、成功/失败、耗时与 HTTP 状态都会留下记录；普通模型名仍走原来的直连行为。v0.4.0 起路由可设最低输出预算（默认 512，0 为关闭）并显示候选冷却状态。
 - **换线时的快速上下文压缩（默认开启）**：切换后、发出备用请求前，只在本机用一次同步抽取把较早的纯文本消息压成摘要，保留近期对话；不额外调用模型、不等待第二次生成。原始会话不会被改写，压缩结果与该次请求的字符数会记录在用量里。它是有损摘要，不保证换模型后能完成原任务；工具调用、多模态消息和过短对话会原样发送。可按路由关闭。
 - **本地用量与余额**：记录经过本地网关的调用、错误、耗时与 token 用量，标出组合调用、切换恢复次数以及发生压缩的尝试；展示最近余额查询快照。不会向任何服务器同步。
+- **路由诊断**：v0.4.0 起用量可把总耗时拆成上游等待、换线压缩和本地处理，并按候选查看；路由页显示 30 秒冷却倒计时、失败原因，可把冷却候选恢复为优先。设置路由最低输出预算后，会抬升过小的 `max_tokens` / `max_completion_tokens`，避免推理模型的预算被思考消耗后只剩空回答。
 
-仍不做的能力：云同步、多用户、自动轮换 Key、普通模型名下的自动切 Key、同一候选自动重试、并发负载均衡/对冲请求、合并多个候选的回答、批量导入、自动抓取全量 API 目录（Kilo 免费模型可在入口弹窗中手动同步，不是全站自动发现）、移动端、非 AI API。自动换线只发生在**显式 `combo:名称` 或 `auto` 指向的已配置默认路由**中；它不是按任务、价格或速度动态选路的智能路由，也不保证免费公共入口一直可用。上下文压缩是本地抽取式降级，不会调用另一个模型做语义总结，也不会把被省略的内容补回来。
+仍不做的能力：云同步、多用户、自动轮换 Key、普通模型名下的自动切 Key、同一候选自动重试、并发负载均衡/对冲请求、合并多个候选的回答、批量导入、自动抓取全量 API 目录（Kilo 免费模型可在入口弹窗中手动同步，不是全站自动发现）、移动端、非 AI API。自动换线只发生在**显式 `combo:名称` 或 `auto` 指向的已配置默认路由**中；它不是按任务、价格或速度动态选路的智能路由，也不保证免费公共入口一直可用。上下文压缩是本地抽取式降级，不会调用另一个模型做语义总结，也不会把被省略的内容补回来。最低输出预算只作用于路由请求，只调高过小的输出上限，不保证模型一定返回正文，也不保证免费入口长期可用。
 
 ## 快速开始
 
@@ -46,24 +47,29 @@ npm start
 
 ```powershell
 npm run package
-# 输出：release\TokenDeck-win32-x64\TokenDeck.exe（未签名目录，不是安装器）
-#       release\TokenDeck-0.3.4-win32-x64-unsigned.zip（可分发 zip）
+# 输出：release\TokenDeck-win32-x64\TokenDeck.exe（目录，不是安装器）
+#       release\TokenDeck-0.4.0-win32-x64-unsigned.zip（未设置签名指纹时的可分发 zip）
+
+# 可选：用当前用户证书存储里的代码签名证书做 Authenticode 签名
+$env:TOKENDECK_SIGN_THUMBPRINT = '<40 位十六进制证书 SHA-1 指纹>'
+npm run package
+# 输出：release\TokenDeck-0.4.0-win32-x64-self-signed.zip
 
 $env:TOKENDECK_E2E_EXE = (Resolve-Path 'release\TokenDeck-win32-x64\TokenDeck.exe').Path
 npm run test:e2e          # 对打包后的 exe 再跑路由/重启/剪贴板/网关 E2E
 npm run test:e2e:noargs   # 解压发行 zip 到工作区外，无 CLI 参数启动
 ```
 
-打包脚本使用 `@electron/packager`（asar、只带运行时所需文件），并用 PowerShell `Compress-Archive` 生成未签名 zip；`release/` 不进入 git。带参数的打包版自动化冒烟仍使用 `--no-sandbox --user-data-dir=...`；`test:e2e:noargs` 则从发行 zip 解压到工作区外的临时目录，不带任何 CLI 参数启动，并通过 `TOKENDECK_DATA_DIR` 使用隔离的临时 userData，不触碰正式 `%APPDATA%\TokenDeck`。
+打包脚本使用 `@electron/packager`（asar、只带运行时所需文件），并用 PowerShell `Compress-Archive` 生成 zip；`release/` 不进入 git。设置 `TOKENDECK_SIGN_THUMBPRINT` 时，脚本用 Windows `Set-AuthenticodeSignature` 对该 exe 做 SHA-256 Authenticode 签名和 DigiCert 时间戳，再输出带 `self-signed` 后缀的 zip；未设置时仍生成 unsigned zip。`TOKENDECK_SIGN_TIMESTAMP_URL` 可覆盖时间戳地址。v0.4.0 使用的是作者本机 `Cert:\CurrentUser\My` 下的自签名开发证书 `CN=TokenDeck Development Code Signing`（指纹 `A148D4AE0DC0EDCBFF5B96A79EEC8A33227CDB39`，有效期 2026-12-26 至 2028-12-26），只导出公钥证书 [docs/TokenDeck-Development-CodeSigning.cer](docs/TokenDeck-Development-CodeSigning.cer)，私钥不进入仓库。自签名仅证明该 exe 与这份证书对应，**不建立公共信任**；Windows 在使用其信任链验证时仍报告未受信任的根。带参数的打包版自动化冒烟仍使用 `--no-sandbox --user-data-dir=...`；`test:e2e:noargs` 则从发行 zip 解压到工作区外的临时目录，不带任何 CLI 参数启动，并通过 `TOKENDECK_DATA_DIR` 使用隔离的临时 userData，不触碰正式 `%APPDATA%\TokenDeck`。
 
-**无参数启动验收（2026-12-26）**：v0.3.0 的 `test:e2e:noargs` 把最终发行 zip 解压到工作区之外，以隔离的 `TOKENDECK_DATA_DIR` 启动、不带任何 CLI 参数。即使另一份 TokenDeck 正运行，隔离实例仍会显示「总览 · TokenDeck」并创建自己的 `vault.json`、`usage.json`（单实例锁按数据目录隔离）。v0.1.0 的默认 `%APPDATA%\TokenDeck` 手工验收保留为历史记录。验证均只在同一台 Windows 机器、同一 Windows 账户，尚未在其他电脑或签名安装器中验证。
+**无参数启动验收（2026-12-26）**：v0.3.0 的 `test:e2e:noargs` 把最终发行 zip 解压到工作区之外，以隔离的 `TOKENDECK_DATA_DIR` 启动、不带任何 CLI 参数。即使另一份 TokenDeck 正运行，隔离实例仍会显示「总览 · TokenDeck」并创建自己的 `vault.json`、`usage.json`（单实例锁按数据目录隔离）。v0.1.0 的默认 `%APPDATA%\TokenDeck` 手工验收保留为历史记录。验证均只在同一台 Windows 机器、同一 Windows 账户；v0.4.0 zip 内的 exe 为自签名开发证书签名，未在其他电脑验证。
 
 > **Windows 启动排错**：如果在带有 `Low Mandatory Level` 标签的工作区（例如 DSH 的 workspace-write 目录）里直接运行刚构建出的 exe，进程会继承低完整性级别，可能报 `Lock file can not be created: 拒绝访问 (0x5)`，或在 Electron 启动早期以 `STATUS_BREAKPOINT (0x80000003)` 退出。这是外层沙箱标签，不是 TokenDeck 的代码问题。请把发行 zip 解压或复制到普通用户目录（如下载目录、`%TEMP%`）再运行；可用 `icacls <exe>` 查看标签。参考 [deepseek-harness discussion #9314](https://github.com/deepseek-ai/deepseek-harness/discussions/9314)。
 
 ### 验证
 
 ```powershell
-npm test               # 82 个 Node 单元测试
+npm test               # 88 个 Node 单元测试
 npm run test:dpapi     # 在真实 Electron 中调用 Windows DPAPI，加密落盘后重开
 npm run test:e2e       # 真实 Electron 窗口 + DPAPI + 剪贴板 + 回环网关 + 429→备用 + auto 默认路由 + 完整重启
 npm run test:e2e:noargs # 解压发行 zip 到工作区外，无 CLI 参数启动并检查窗口与数据初始化
@@ -71,7 +77,21 @@ npm run build          # Vite 生产构建
 npm run ui:preview     # 无头 Edge + 合成数据重新生成 docs/screenshots/*.png
 ```
 
-### v0.3.4 验证记录（2026-12-26，作者本机 Windows，Node 24.17 / Electron 45.8.2）
+### v0.4.0 验证记录（2026-12-26，作者本机 Windows，Node 24.17 / Electron 45.8.2）
+
+| 检查 | 结果 |
+| --- | --- |
+| `npm run verify` | 通过：**88 pass / 0 fail**、Windows DPAPI 自检与 Vite 生产构建（2251 modules） |
+| `npm test` | 新增路由最低输出预算、非流式空回答/仅推理内容换线、全候选为空返回 502、冷却快照/手动恢复、耗时拆分与路由字段持久化测试 |
+| `npm run test:e2e`（源码版与打包版） | 通过（回归）：真实 Electron 窗口经 UI 新增入口 → DPAPI → 剪贴板 → 组合路由 429 切备用 → `auto` 默认 → 重启后保留。新增最低预算输入、空回答换线和手动恢复尚未纳入 E2E，由单元测试与截图预览覆盖 |
+| `npm run test:e2e:noargs` | 通过：v0.4.0 发行 zip 解压到工作区外，无 CLI 参数启动并初始化隔离数据 |
+| `npm run ui:preview` | 通过：无头 Edge 从 v0.4.0 生产构建生成 10 张合成数据截图，断言输出保底标签、冷却面板及“恢复优先”按钮存在，并检查横向宽度；截图中包含耗时拆分 |
+| `npm run package` | 通过：生成自签名目录与 v0.4.0 zip（158,756,425 bytes，SHA-256 如上；此环境设置 `NODE_OPTIONS=--use-system-ca`、`TOKENDECK_SIGN_THUMBPRINT`）。`Get-AuthenticodeSignature` 的签名者为 `CN=TokenDeck Development Code Signing`（指纹 `A148D4AE...DB39`），带 DigiCert 时间戳；`Status=UnknownError` 仅因自签名根不在系统信任链。随后 `npm run test:e2e:noargs` 对这份签名 zip 解压并启动通过 |
+| 代码签名核对 | 通过（自签名范围）：最终发行 zip 内的 `TokenDeck.exe` 有 Authenticode 签名和有效时间戳，签名证书与 [开发签名证书](docs/TokenDeck-Development-CodeSigning.cer) 一致；未将任何自签名根导入系统信任存储，未取得公共 CA 证书，因此对其他用户仍不是受信发布者 |
+
+本版自动化使用本地模拟上游和合成数据，没有重新采样真实服务商。v0.3.4 的真实 `auto` 请求与 429 换线验收见下；v0.4.0 不改变上游协议与 DPAPI 格式，但新增字段与边界仍需按上方确认。完整说明见 [v0.4.0 发布说明](docs/RELEASE_NOTES_v0.4.0.md)。本次签名只覆盖 `TokenDeck.exe` 的 Authenticode；不是签名安装器，也没有证书公信链。
+
+### v0.3.4 历史验证记录（2026-12-26，保留当时记录）
 
 | 检查 | 结果 |
 | --- | --- |
@@ -142,7 +162,7 @@ Kilo AI Gateway 通过 OpenAI 兼容入口 `https://api.kilo.ai/api/gateway/v1` 
 
 ### v0.1.0 历史基线（2026-12-25 至 2026-12-26，保留当时记录）
 
-下表是 v0.1.0 的原始验证记录，计数、截图数量和“无自动切换”的描述均属于该版本；当前版本见上面的 v0.3.4 记录。
+下表是 v0.1.0 的原始验证记录，计数、截图数量和“无自动切换”的描述均属于该版本；当前版本见上面的 v0.4.0 记录。
 
 | 检查 | 结果 |
 | --- | --- |
@@ -204,7 +224,7 @@ curl.exe http://127.0.0.1:8787/v1/chat/completions `
 
 `/health` 不需要令牌。网关只绑定 `127.0.0.1`，不提供局域网/公网监听。它不记录提示词/回复正文；用量记录保留最近 200 条，可在界面中清空。
 
-### 优先模型、备用模型与自动换线（v0.3.0、v0.3.3）
+### 优先模型、备用模型与自动换线（v0.3.0、v0.3.3、v0.4.0）
 
 1. 先在“密钥与免费入口”登记要用到的自带 Key 或免登录入口及模型；Kilo 入口可从公开目录同步免费模型。每一步是某把已启用密钥（或匿名入口）上的一个模型；组合本身不会新增密钥，也不会自动发现模型。
 2. 打开“组合路由” → “新增路由”，填写内部名称（如 `daily`），按**第一优先到最后的备用**的顺序添加候选。这里可以混用私有 Key 模型与免登录公共模型。可保存后启停、编辑、调序或删除。最多 30 条路由，每条最多 8 个不重复的候选。
@@ -221,11 +241,15 @@ curl.exe http://127.0.0.1:8787/v1/chat/completions `
 把 `model` 写成 `combo:daily` 仍可显式指定这条组合。没有设置默认路由时调用 `auto` 返回 HTTP 404（`default_route_not_set`）；默认路由被停用返回 404（`route_disabled`）；没有可用候选返回 503（`route_no_candidates`）。路由页和统一调用入口会显示默认路由是否可用，并提示是去检查路由还是设置默认路由。
 
 - **按配置顺序尝试**，不会按价格、延迟或任务类型自动选路，不做并行或对冲请求。第一段成功就直接返回；成功会清除该候选的短期冷却。这里的“第一、第二”是固定优先级，而不是按速度实时比较。
-- **可切换的条件**：连接/读取上游失败，非流式 200 里只有错误而没有 `choices`，HTTP `401/403/404/408/409/425/429` 及 `>=500`，或 HTTP `400/413/422` 的错误正文明确表明上下文超限（例如 context length exceeded、too many tokens、“上下文超过长度”）。其他 HTTP 错误（例如普通 400 参数错误）立即返回，不继续。已禁用或模型已不存在的候选会先被跳过。上下文超限的候选不会被冷却，避免把短对话也一并绕开。
-- **不重试同一候选**：一次请求最多沿候选列表向后走一遍。失败的可切换候选在内存中冷却 30 秒，后续请求把冷却中的候选排到未冷却候选后面；若全在冷却，仍按原顺序尝试。退出应用会清空冷却状态。
+- **可切换的条件**：连接/读取上游失败，非流式 200 里只有错误而没有 `choices`，HTTP `401/403/404/408/409/425/429` 及 `>=500`，或 HTTP `400/413/422` 的错误正文明确表明上下文超限（例如 context length exceeded、too many tokens、“上下文超过长度”）。其他 HTTP 错误（例如普通 400 参数错误）立即返回，不继续。已禁用或模型已不存在的候选会先被跳过。上下文超限的候选不会被冷却，避免把短对话也一并绕开。v0.4.0 对**非流式路由响应**进一步检查 HTTP 200 的正文：没有可见文本、多模态内容、工具/函数调用、音频或拒绝内容时算作空回答，会冷却该候选并继续换线；只有 `reasoning_content` 或 `finish_reason` 不算回答，若结束原因是 `length` 会提示输出预算可能被推理内容耗尽。流式仍只在尚未向客户端提交内容前切换。
+- **不重试同一候选**：一次请求最多沿候选列表向后走一遍。失败的可切换候选在内存中冷却 30 秒，后续请求把冷却中的候选排到未冷却候选后面；若全在冷却，仍按原顺序尝试。退出应用会清空冷却状态。v0.4.0 起路由页会显示冷却候选、剩余秒数、失败原因与 HTTP 状态，可点“恢复优先”清除本机当前进程内该候选的冷却；它不修复上游，再失败会重新冷却。
 - **流式边界**：网关会缓冲到上游给出真正的响应内容（例如文本 `delta.content`、工具调用或结束原因）才向客户端提交；提交前出错可切换。提交后的流式错误或中断只会原样/以错误结束，**不会**悄悄重放，因为客户端可能已经收到半段回答。因此“快”不等于首字一定快：失败后安全切换需要等到能确认没有提交内容为止。
 - **耗时与用量**：耗时包含切换、缓冲与本地压缩，可能大于单次上游调用；客户端仍只看到一次响应。每次路由调用在“用量”里只记一条，可展开查看各候选的模型、耗时、HTTP 状态、错误摘要，以及被压缩尝试的字符数变化（例如 `压缩 6970 → 2966 字符`）。成功不保证多个候选的模型能力、价格、上下文长度或回答质量相同，请在配置时自行确认它们可替代。
 - **失败返回**：若最终仍失败，保留最后一个失败尝试的 HTTP 响应（若属于上述可切换状态/错误）；网络失败则返回网关生成的 500/502 JSON 错误，尝试轨迹仍写入用量。不会把某把密钥的秘密写进尝试错误。
+
+#### 最低输出预算（v0.4.0）
+
+编辑或新增路由可以设置“最低输出预算（兜底 `max_completion_tokens`）”，默认 **512**，允许 **0–8192** 的整数，**0 表示关闭保底**但不关闭空回答换线。该设置只作用于这条路由发出的请求（`combo:名称` 或 `auto`），不改变普通模型名直连；若请求中的 `max_tokens` / `max_completion_tokens` 低于该值就抬到该值，两者都未设置则补 `max_completion_tokens`。原本更大的上限不会被调低，服务商和模型自己的上限仍会生效。更多预算可能生成更多 token，应按额度设置；保底不保证一定返回正文，也不保证免费入口长期可用。
 
 #### 换线时压缩上下文
 
@@ -236,7 +260,7 @@ curl.exe http://127.0.0.1:8787/v1/chat/completions `
 - 摘录会标上“模型换线前较早消息已被抽取式压缩，不是完整记录”。它是有损的：可能省略细节、上下文相互指代、工具结果等；换到上下文窗口更小的模型也可能仍然失败。它不会保证答案正确或任务等价。
 - 为免破坏协议，包含 `tool`/`function` 角色、`tool_calls`/`function_call` 或非文本内容的多模态消息时**原样发送，不压缩**；过短或只有一条消息也不压缩。当前界面只提供总开关，不做模型语义压缩或逐步重试式压缩。
 
-组合配置保存在同一份本机 `vault.json` 中，随保险库一起持久化；**路由名称、顺序、引用的密钥 ID、模型名、压缩开关与默认路由 ID 是明文元数据**，只有密钥字段和网关令牌是 DPAPI 密文。旧版本缺少 `compressOnFailover` 字段时默认开启；缺少 `defaultRouteId` 时视为未设置默认路由，不影响 `combo:` 路由。既有密钥、网关令牌与用量保留，升级无需重建。更完整的变更与边界见 [v0.3.4 发布说明](docs/RELEASE_NOTES_v0.3.4.md)。
+组合配置保存在同一份本机 `vault.json` 中，随保险库一起持久化；**路由名称、顺序、引用的密钥 ID、模型名、压缩开关、默认路由 ID 与最低输出预算 `minOutputTokens` 是明文元数据**，只有密钥字段和网关令牌是 DPAPI 密文。旧版本缺少 `compressOnFailover` 字段时默认开启，缺少 `minOutputTokens` 时按 512 读取；缺少 `defaultRouteId` 时视为未设置默认路由，不影响 `combo:` 路由。冷却状态与手动恢复只在内存中，不写入保险库。既有密钥、网关令牌与用量保留，升级无需重建。更完整的变更与边界见 [v0.4.0 发布说明](docs/RELEASE_NOTES_v0.4.0.md)。
 
 ## 安全边界（请先读）
 
@@ -257,7 +281,7 @@ src/core/      纯 Node 领域逻辑：providers、directory、model-catalog、s
 src/main/      Electron main：窗口、IPC、保险库与网关生命周期
 src/preload/   contextBridge 暴露的 window.tokenDeck
 src/renderer/  React 界面（7 个页面 + 共享组件 + 纯 CSS 设计系统）
-tests/         82 个 node:test 单元测试
+tests/         88 个 node:test 单元测试
 scripts/       DPAPI 自检、真实 Electron E2E、界面预览截图、Electron 启动器、Windows 打包
 docs/          界面截图与版本发布说明
 ```
@@ -268,7 +292,7 @@ docs/          界面截图与版本发布说明
 - 依赖：React 19 + Vite 8；测试用 Node 内置 `node:test` 与 `playwright-core`（Electron 自动化/Edge 预览）。
 - 目录数据：`src/core/directory.cjs` 中静态保存了来源链接、核对日期与条目；更新目录请直接改该文件并同步更新测试。
 - 贡献前请至少运行 `npm run verify`（= `npm test` + `npm run test:dpapi` + `npm run build`）；涉及 UI 的改动再运行 `npm run test:e2e`，涉及启动或打包的改动再运行 `npm run test:e2e:noargs`。
-- 发布打包：运行 `npm run package`；需改打包行为时改 `scripts/package.cjs`。当前产物未签名。
+- 发布打包：运行 `npm run package`；设置 `TOKENDECK_SIGN_THUMBPRINT` 可对 exe 做自签名开发证书的 Authenticode 签名并生成 `self-signed` zip，未设置时生成 unsigned zip。需改打包行为时改 `scripts/package.cjs`。当前 v0.4.0 发行产物是自签名开发证书签名，不是公信签名。
 
 ## License
 

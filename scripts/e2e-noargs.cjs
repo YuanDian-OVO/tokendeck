@@ -18,7 +18,7 @@ const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
 const pkg = require(path.join(root, 'package.json'));
-const zipPath = path.join(root, 'release', `TokenDeck-${pkg.version}-win32-x64-unsigned.zip`);
+const zipPath = path.join(root, 'release', `TokenDeck-${pkg.version}-win32-x64-self-signed.zip`);
 
 function powerShell(command) {
   const encoded = Buffer.from(

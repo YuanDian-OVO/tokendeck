@@ -4,10 +4,12 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  Clock,
   Copy,
   GitBranch,
   Pencil,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Star,
   Trash2,
@@ -47,6 +49,9 @@ function RouteFormModal({ mode, route, initialName = '', keys, providers, api, o
   );
   const [compressOnFailover, setCompressOnFailover] = useState(
     isEdit ? route.compressOnFailover !== false : true
+  );
+  const [minOutputTokens, setMinOutputTokens] = useState(
+    isEdit ? String(route.minOutputTokens ?? 512) : '512'
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -116,12 +121,18 @@ function RouteFormModal({ mode, route, initialName = '', keys, providers, api, o
   async function handleSubmit(event) {
     event.preventDefault();
     if (saving) return;
+    const budget = Number(minOutputTokens);
+    if (!Number.isInteger(budget) || budget < 0 || budget > 8192) {
+      setError('最低输出预算必须是 0 到 8192 之间的整数（0 表示不保底）。');
+      return;
+    }
     setSaving(true);
     setError('');
     const payload = {
       name: name.trim(),
       steps: steps.map((step) => ({ keyId: step.keyId, model: step.model })),
-      compressOnFailover
+      compressOnFailover,
+      minOutputTokens: budget
     };
     try {
       const result = isEdit
@@ -319,10 +330,32 @@ function RouteFormModal({ mode, route, initialName = '', keys, providers, api, o
             </span>
           </label>
 
+          <label className="field route-budget-field">
+            <span>最低输出预算（兜底 max_completion_tokens）</span>
+            <input
+              type="number"
+              min="0"
+              max="8192"
+              step="1"
+              value={minOutputTokens}
+              onChange={(event) => {
+                setMinOutputTokens(event.target.value);
+                clearError();
+              }}
+              disabled={saving}
+              required
+            />
+            <small>
+              默认 512，避免推理模型把较小的输出预算耗在思考上、最终返回空回答；设为 0 关闭保底。
+              仅在路由请求中生效，不会给已经高于下限的值降额。
+            </small>
+          </label>
+
           <div className="provider-note route-modal-note">
             <span>
               仅在尚未向客户端提交正文前切换。上游 429、5xx、部分鉴权/配置状态、网络错误和上游错误响应可触发；
-              普通 400 等请求参数错误不切换；上下文超限的 400 / 413 / 422 会在还有后备时换线。失败过的候选会冷却 30 秒并降低优先级，不会永久禁用。
+              普通 400 等请求参数错误不切换；上下文超限的 400 / 413 / 422 会在还有后备时换线。
+              非流式响应若没有正文或工具调用，也会换线。失败过的候选会冷却 30 秒并降低优先级，不会永久禁用。
             </span>
           </div>
 
@@ -347,11 +380,25 @@ export default function RoutesView({ state, showToast, goKeys }) {
   const [modal, setModal] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [busyId, setBusyId] = useState(null);
+  const [clock, setClock] = useState(() => Date.now());
   const keysById = useMemo(() => new Map(keys.map((key) => [key.id, key])), [keys]);
   const providersById = useMemo(
     () => new Map(providers.map((provider) => [provider.id, provider])),
     [providers]
   );
+  const cooldownByStep = useMemo(
+    () =>
+      new Map(
+        (Array.isArray(gateway?.cooldowns) ? gateway.cooldowns : [])
+          .filter((entry) => entry && entry.until > clock)
+          .map((entry) => [`${entry.keyId}\n${entry.model}`, entry])
+      ),
+    [gateway?.cooldowns, clock]
+  );
+  useEffect(() => {
+    const timer = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
   const defaultRouteId = gateway?.defaultRouteId || null;
   const defaultRoute = routes.find((route) => route.id === defaultRouteId) || null;
   const defaultUsable = Boolean(
@@ -408,6 +455,22 @@ export default function RoutesView({ state, showToast, goKeys }) {
       );
     } catch (error) {
       showToast(error.message || '更新路由启用状态失败。', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleClearCooldown(keyId, model) {
+    if (busyId) return;
+    setBusyId(`cooldown:${keyId}:${model}`);
+    try {
+      const result = unwrapResult(
+        await window.tokenDeck.clearRouteCooldown(keyId, model),
+        '恢复候选优先失败。'
+      );
+      showToast(result.cleared ? '已清除冷却，这段候选会按路由顺序重新参与尝试。' : '冷却已过期或这段候选已不在冷却中。');
+    } catch (error) {
+      showToast(error.message || '恢复候选优先失败。', 'error');
     } finally {
       setBusyId(null);
     }
@@ -516,7 +579,7 @@ export default function RoutesView({ state, showToast, goKeys }) {
             </p>
           </div>
         </div>
-        <div className="route-intro-facts">
+          <div className="route-intro-facts">
           <div>
             <strong>{routes.length}</strong>
             <span>条路由</span>
@@ -580,6 +643,9 @@ export default function RoutesView({ state, showToast, goKeys }) {
             const unavailableCount = stepStates.length - readyCount;
             const usable = route.enabled && readyCount > 0;
             const isDefault = route.id === defaultRouteId;
+            const routeCooldowns = route.steps
+              .map((step) => cooldownByStep.get(`${step.keyId}\n${step.model}`))
+              .filter(Boolean);
             return (
               <article className={cx('panel route-card', !usable && 'is-inactive')} key={route.id}>
                 <header className="route-card-head">
@@ -595,6 +661,9 @@ export default function RoutesView({ state, showToast, goKeys }) {
                         </span>
                         <span className={cx('route-compress-tag', route.compressOnFailover === false && 'is-off')}>
                           换线压缩 {route.compressOnFailover === false ? '关' : '开'}
+                        </span>
+                        <span className={cx('route-budget-tag', route.minOutputTokens === 0 && 'is-off')}>
+                          {route.minOutputTokens === 0 ? '输出保底 关' : `输出保底 ${route.minOutputTokens ?? 512}`}
                         </span>
                         {isDefault ? (
                           <span className="route-default-tag">
@@ -668,6 +737,13 @@ export default function RoutesView({ state, showToast, goKeys }) {
                 <div className="route-flow">
                   {stepStates.map(({ step, key, status, label }, index) => {
                     const provider = key ? providersById.get(key.providerId) : null;
+                    const cooldown =
+                      status === 'ready'
+                        ? cooldownByStep.get(`${step.keyId}\n${step.model}`)
+                        : null;
+                    const coolingSeconds = cooldown
+                      ? Math.max(1, Math.ceil((cooldown.until - clock) / 1000))
+                      : null;
                     return (
                       <div className="route-flow-item" key={`${route.id}:${step.keyId}:${step.model}`}>
                         {index > 0 ? (
@@ -695,15 +771,66 @@ export default function RoutesView({ state, showToast, goKeys }) {
                             <small>{provider?.name || key?.providerId || '无法解析服务商'}</small>
                           </div>
                           <code className="route-step-model">{step.model}</code>
-                          <span className={cx('route-step-status', status === 'ready' ? 'is-ready' : 'is-down')}>
-                            {status === 'ready' ? <Check size={12} /> : <AlertTriangle size={12} />}
-                            {label}
+                          <span
+                            className={cx(
+                              'route-step-status',
+                              status === 'ready' ? (cooldown ? 'is-cooling' : 'is-ready') : 'is-down'
+                            )}
+                            title={cooldown ? cooldown.reason : undefined}
+                          >
+                            {status === 'ready' ? (
+                              cooldown ? <Clock size={12} /> : <Check size={12} />
+                            ) : (
+                              <AlertTriangle size={12} />
+                            )}
+                            {cooldown ? `冷却 ${coolingSeconds} 秒` : label}
                           </span>
                         </div>
                       </div>
                     );
                   })}
                 </div>
+
+                {routeCooldowns.length ? (
+                  <div className="route-cooldowns" role="status">
+                    <div className="route-cooldown-head">
+                      <Clock size={14} />
+                      <strong>{routeCooldowns.length} 段候选暂时冷却</strong>
+                      <span>到时间自动恢复，不会永久停用。</span>
+                    </div>
+                    <ul>
+                      {routeCooldowns.map((entry) => {
+                        const candidateKey = keysById.get(entry.keyId);
+                        const remaining = Math.max(1, Math.ceil((entry.until - clock) / 1000));
+                        return (
+                          <li key={`${entry.keyId}\n${entry.model}`}>
+                            <div className="route-cooldown-copy">
+                              <strong>
+                                {candidateKey ? candidateKey.label : '已删除的密钥'} · {entry.model}
+                              </strong>
+                              <small>
+                                {entry.httpStatus ? `HTTP ${entry.httpStatus} · ` : ''}
+                                {entry.reason}
+                              </small>
+                            </div>
+                            <span className="route-cooldown-time">{remaining} 秒后恢复</span>
+                            <button
+                              type="button"
+                              className="btn btn-soft btn-small"
+                              onClick={() => handleClearCooldown(entry.keyId, entry.model)}
+                              disabled={Boolean(busyId)}
+                            >
+                              <RotateCcw size={12} />{' '}
+                              {busyId === `cooldown:${entry.keyId}:${entry.model}`
+                                ? '正在恢复…'
+                                : '恢复优先'}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : null}
 
                 <footer className="route-card-foot">
                   <span>

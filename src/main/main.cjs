@@ -107,6 +107,7 @@ function buildState() {
       defaultRouteId: vault.getDefaultRouteId(),
       enabled: vault.getGatewayEnabled(),
       tokenMasked,
+      cooldowns: gateway.cooldownSnapshot(),
       error: gatewayStartError
     },
     usage: {
@@ -316,6 +317,15 @@ function registerIpc() {
     return {};
   });
 
+  handle('gateway:clear-cooldown', async (_event, keyId, model) => {
+    if (typeof keyId !== 'string' || typeof model !== 'string') {
+      throw new UserError('缺少要恢复的候选线路。');
+    }
+    const cleared = gateway.clearCooldown(keyId, model);
+    if (cleared) broadcastState();
+    return { cleared };
+  });
+
   handle('usage:clear', async () => {
     const count = usage.clear();
     broadcastState();
@@ -451,7 +461,12 @@ async function bootstrap() {
   }
 
   modelCatalog = new ModelCatalog();
-  gateway = new GatewayServer({ vault, usage, modelCatalog });
+  gateway = new GatewayServer({
+    vault,
+    usage,
+    modelCatalog,
+    onUsageRecorded: () => broadcastState()
+  });
   registerIpc();
   if (vault.getGatewayEnabled()) {
     try {

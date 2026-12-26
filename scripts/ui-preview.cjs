@@ -8,6 +8,7 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const assert = require('node:assert/strict');
 const { chromium } = require('playwright-core');
 const { allProviderViews } = require('../src/core/providers.cjs');
 const { directoryView } = require('../src/core/directory.cjs');
@@ -169,7 +170,10 @@ function buildDemoState() {
       stream: false,
       ok: true,
       httpStatus: 200,
-      durationMs: 1842,
+      durationMs: 2186,
+      upstreamMs: 1982,
+      compressionMs: 54,
+      overheadMs: 150,
       promptTokens: 412,
       completionTokens: 96,
       totalTokens: 508,
@@ -183,6 +187,8 @@ function buildDemoState() {
           ok: false,
           httpStatus: 429,
           durationMs: 240,
+          upstreamMs: 240,
+          compressionMs: 0,
           error: 'Rate limit exceeded',
           compressed: false,
           contextBeforeChars: 12680,
@@ -196,6 +202,8 @@ function buildDemoState() {
           ok: false,
           httpStatus: 429,
           durationMs: 286,
+          upstreamMs: 232,
+          compressionMs: 54,
           error: 'temporarily unavailable',
           compressed: true,
           contextBeforeChars: 12680,
@@ -209,6 +217,8 @@ function buildDemoState() {
           ok: true,
           httpStatus: 200,
           durationMs: 1510,
+          upstreamMs: 1510,
+          compressionMs: 0,
           error: null,
           compressed: true,
           contextBeforeChars: 12680,
@@ -231,6 +241,9 @@ function buildDemoState() {
       ok: false,
       httpStatus: 429,
       durationMs: 1230,
+      upstreamMs: 1220,
+      compressionMs: 0,
+      overheadMs: 10,
       promptTokens: null,
       completionTokens: null,
       totalTokens: null,
@@ -244,6 +257,8 @@ function buildDemoState() {
           ok: false,
           httpStatus: 503,
           durationMs: 340,
+          upstreamMs: 340,
+          compressionMs: 0,
           error: 'Service temporarily unavailable'
         },
         {
@@ -254,6 +269,8 @@ function buildDemoState() {
           ok: false,
           httpStatus: 429,
           durationMs: 880,
+          upstreamMs: 880,
+          compressionMs: 0,
           error: 'Rate limit exceeded'
         }
       ]
@@ -300,6 +317,7 @@ function buildDemoState() {
         ],
         enabled: true,
         compressOnFailover: true,
+        minOutputTokens: 512,
         createdAt: iso(days(6)),
         updatedAt: iso(hours(1))
       },
@@ -312,6 +330,7 @@ function buildDemoState() {
         ],
         enabled: false,
         compressOnFailover: false,
+        minOutputTokens: 0,
         createdAt: iso(days(5)),
         updatedAt: iso(days(1))
       }
@@ -324,7 +343,16 @@ function buildDemoState() {
       defaultRouteId: 'demo-route-daily',
       enabled: true,
       tokenMasked: 'td_••••••••8Qm2',
-      error: null
+      error: null,
+      cooldowns: [
+        {
+          keyId: 'demo-aihorde',
+          model: 'koboldcpp/Llama-3.2-3B-Instruct',
+          until: now + 45_000,
+          reason: '命中每分钟请求速率限制，30 秒后会自动重新参与路由。',
+          httpStatus: 429
+        }
+      ]
     },
     usage: { summary, calls },
     generatedAt: new Date().toISOString()
@@ -399,6 +427,7 @@ async function main() {
         setRouteEnabled: () => ok(),
         removeRoute: () => ok(),
         setDefaultRoute: () => ok(),
+        clearRouteCooldown: () => ok({ cleared: true }),
         checkKey: () => ok({ result: { ok: true, status: 'ok', httpStatus: 200, detail: '演示模式', model: 'demo', providerId: 'deepseek' } }),
         queryQuota: () => ok({ result: { ok: true, supported: true, summary: '演示模式', items: [] } }),
         discoverModels: () => ok({
@@ -497,6 +526,25 @@ async function main() {
       }, id);
       await page.waitForFunction((expected) => document.title.startsWith(expected), title);
       await page.waitForTimeout(260);
+      if (id === 'routes') {
+        const budgetTags = await page.locator('.route-budget-tag').allTextContents();
+        assert.ok(budgetTags.some((tag) => tag.includes('输出保底 512')), '应显示默认输出保底');
+        assert.ok(budgetTags.some((tag) => tag.includes('输出保底 关')), '应显示关闭输出保底的状态');
+        const cooldownPanel = page.locator('.route-cooldowns');
+        assert.equal(await cooldownPanel.count(), 1, '应显示路由冷却面板');
+        const cooldownText = await cooldownPanel.innerText();
+        assert.match(cooldownText, /1 段候选暂时冷却/);
+        assert.match(cooldownText, /HTTP 429/);
+        assert.match(cooldownText, /恢复优先/);
+        const widths = await cooldownPanel.evaluate((element) => [element.clientWidth, element.scrollWidth]);
+        assert.ok(widths[1] <= widths[0] + 1, `冷却面板横向溢出：${widths.join(' / ')}`);
+      }
+      if (id === 'usage') {
+        const timing = await page.locator('.calls-duration').first().innerText();
+        assert.match(timing, /上游/);
+        assert.match(timing, /压缩/);
+        assert.match(timing, /本地/);
+      }
       await page.screenshot({ path: path.join(outDir, `${id}.png`) });
       await reportLayout(id);
       console.log(`captured ${id}.png`);
@@ -551,6 +599,11 @@ async function main() {
     await page.getByRole('button', { name: '新增路由' }).click();
     await page.waitForSelector('.route-modal');
     await page.waitForTimeout(200);
+    assert.equal(
+      await page.locator('.route-budget-field input').inputValue(),
+      '512',
+      '新路由的默认输出预算应是 512'
+    );
     await page.screenshot({ path: path.join(outDir, 'route-form.png') });
     await reportLayout('route-form');
     console.log('captured route-form.png');

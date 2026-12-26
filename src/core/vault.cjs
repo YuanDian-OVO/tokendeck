@@ -9,6 +9,7 @@ const {
   MAX_ROUTES,
   normalizeRouteName,
   normalizeRouteSteps,
+  normalizeRouteMinOutputTokens,
   routeAlias
 } = require('./routes.cjs');
 const {
@@ -132,6 +133,7 @@ class VaultStore {
       }
       if (typeof route.enabled !== 'boolean') route.enabled = true;
       if (typeof route.compressOnFailover !== 'boolean') route.compressOnFailover = true;
+      route.minOutputTokens = normalizeRouteMinOutputTokens(route.minOutputTokens);
     }
     if (gateway.defaultRouteId && !this.state.routes.some((route) => route.id === gateway.defaultRouteId)) {
       gateway.defaultRouteId = null;
@@ -509,6 +511,7 @@ class VaultStore {
       steps,
       enabled: input.enabled !== false,
       compressOnFailover: input.compressOnFailover !== false,
+      minOutputTokens: normalizeRouteMinOutputTokens(input.minOutputTokens),
       createdAt: now,
       updatedAt: now
     };
@@ -529,6 +532,9 @@ class VaultStore {
     if (patch.enabled !== undefined) route.enabled = Boolean(patch.enabled);
     if (patch.compressOnFailover !== undefined) {
       route.compressOnFailover = patch.compressOnFailover !== false;
+    }
+    if (patch.minOutputTokens !== undefined) {
+      route.minOutputTokens = normalizeRouteMinOutputTokens(patch.minOutputTokens);
     }
     route.updatedAt = this._isoNow();
     this._save();

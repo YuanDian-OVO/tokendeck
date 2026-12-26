@@ -12,6 +12,7 @@ const { compressMessagesForFailover, contextLengthError } = require('./context-c
 const {
   AUTO_MODEL_ID,
   ROUTE_PREFIX,
+  DEFAULT_ROUTE_MIN_OUTPUT_TOKENS,
   routeAlias,
   isAutoModel,
   findRoute,
@@ -43,6 +44,84 @@ function adaptRequestBodyForProvider(body, providerId, modelOutputLimit = null) 
     }
   }
   return changed ? next : body;
+}
+
+/**
+ * Routed requests may opt into a minimum output budget. A reasoning model can
+ * spend a tiny caller-provided `max_tokens` entirely on hidden reasoning and
+ * return an otherwise successful (but empty) answer. Raise an existing limit,
+ * or add the modern OpenAI field when the caller did not send a limit at all.
+ * The provider/model ceiling is still enforced afterwards by
+ * adaptRequestBodyForProvider().
+ */
+function applyRouteMinOutputTokens(body, minOutputTokens) {
+  const floor = Number(minOutputTokens);
+  if (!Number.isFinite(floor) || floor <= 0) return body;
+  const next = { ...body };
+  let changed = false;
+  for (const field of ['max_completion_tokens', 'max_tokens']) {
+    if (Number.isFinite(body[field]) && body[field] < floor) {
+      next[field] = floor;
+      changed = true;
+    }
+  }
+  if (!Number.isFinite(body.max_completion_tokens) && !Number.isFinite(body.max_tokens)) {
+    next.max_completion_tokens = floor;
+    changed = true;
+  }
+  return changed ? next : body;
+}
+
+function nonEmptyStructuredValue(value) {
+  if (typeof value === 'string') return value.trim().length > 0;
+  if (Array.isArray(value)) return value.length > 0;
+  return Boolean(value && typeof value === 'object' && Object.keys(value).length > 0);
+}
+
+function contentHasVisibleAnswer(content) {
+  if (typeof content === 'string') return content.trim().length > 0;
+  if (!Array.isArray(content)) return false;
+  return content.some((part) => {
+    if (typeof part === 'string') return part.trim().length > 0;
+    if (!part || typeof part !== 'object') return false;
+    if (typeof part.text === 'string') return part.text.trim().length > 0;
+    return Boolean(part.image_url || part.audio || part.output_audio || part.source);
+  });
+}
+
+/**
+ * A non-streaming chat completion is only useful if it contains visible answer
+ * text or a tool/function call. In particular, reasoning_content and a
+ * non-null finish_reason are not an answer.
+ */
+function emptyCompletionReason(json) {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) {
+    return '上游返回了无法解析的非流式响应。';
+  }
+  if (!Array.isArray(json.choices)) {
+    return '上游返回的非流式响应缺少 choices。';
+  }
+  for (const choice of json.choices) {
+    if (!choice || typeof choice !== 'object') continue;
+    if (typeof choice.text === 'string' && choice.text.trim().length > 0) return null;
+    const message = choice.message;
+    if (message && typeof message === 'object') {
+      if (contentHasVisibleAnswer(message.content)) return null;
+      for (const field of ['tool_calls', 'function_call', 'audio', 'refusal']) {
+        if (nonEmptyStructuredValue(message[field])) return null;
+      }
+    }
+  }
+  const finishReason = json.choices
+    .map((choice) => (choice && typeof choice.finish_reason === 'string' ? choice.finish_reason : ''))
+    .find(Boolean);
+  if (finishReason === 'length') {
+    return '上游返回了空回答（finish_reason=length）；输出预算可能被推理内容耗尽。';
+  }
+  if (finishReason) {
+    return `上游返回了空回答（finish_reason=${finishReason}）；没有正文或工具调用。`;
+  }
+  return '上游返回了空回答：没有正文或工具调用。';
 }
 
 class GatewayHttpError extends Error {
@@ -304,16 +383,59 @@ function classifyStartError(error, port) {
  * an explicit user-configured route and may fail over before committing output.
  */
 class GatewayServer {
-  constructor({ vault, usage, fetchImpl = globalThis.fetch, now = () => Date.now(), modelCatalog = null }) {
+  constructor({
+    vault,
+    usage,
+    fetchImpl = globalThis.fetch,
+    now = () => Date.now(),
+    modelCatalog = null,
+    onUsageRecorded = null
+  }) {
     this.vault = vault;
     this.usage = usage;
     this.fetchImpl = fetchImpl;
     this.now = now;
     this.modelCatalog = modelCatalog;
+    this.onUsageRecorded = onUsageRecorded;
     this.server = null;
     this.port = null;
     this._sockets = new Set();
     this._cooldowns = new Map();
+  }
+
+  _notifyUsageRecorded() {
+    if (typeof this.onUsageRecorded !== 'function') return;
+    try {
+      this.onUsageRecorded();
+    } catch {
+      // A UI refresh callback must never affect the upstream response.
+    }
+  }
+
+  cooldownSnapshot() {
+    const now = this.now();
+    const items = [];
+    for (const [key, entry] of this._cooldowns) {
+      if (!entry || !Number.isFinite(entry.until) || entry.until <= now) {
+        this._cooldowns.delete(key);
+        continue;
+      }
+      const separator = key.lastIndexOf('\n');
+      items.push({
+        keyId: key.slice(0, separator),
+        model: key.slice(separator + 1),
+        until: entry.until,
+        remainingMs: entry.until - now,
+        reason: entry.reason || '候选暂时降级，稍后自动恢复。',
+        httpStatus: Number.isInteger(entry.httpStatus) ? entry.httpStatus : null
+      });
+    }
+    return items.sort((a, b) => a.until - b.until);
+  }
+
+  clearCooldown(keyId, model) {
+    if (typeof keyId !== 'string' || typeof model !== 'string' || !keyId || !model) return false;
+    return this._cooldowns.delete(`${keyId}\n${model}`);
   }
 
   status() {
@@ -693,10 +815,27 @@ class GatewayServer {
     res.on('close', abortForClient);
 
     let usageRecorded = false;
+    let directUpstreamStartedAt = null;
+    let directUpstreamFinishedAt = null;
+    const noteDirectUpstreamEnd = () => {
+      if (directUpstreamStartedAt !== null && directUpstreamFinishedAt === null) {
+        directUpstreamFinishedAt = this.now();
+      }
+    };
     const recordUsage = (entry) => {
       if (usageRecorded) return;
       usageRecorded = true;
-      const durationMs = this.now() - startedAt;
+      const endedAt = this.now();
+      if (directUpstreamStartedAt !== null && directUpstreamFinishedAt === null) {
+        directUpstreamFinishedAt = endedAt;
+      }
+      const durationMs = Math.max(0, Math.round(endedAt - startedAt));
+      const upstreamMs =
+        directUpstreamStartedAt === null
+          ? null
+          : Math.max(0, Math.round(directUpstreamFinishedAt - directUpstreamStartedAt));
+      const overheadMs =
+        upstreamMs === null ? null : Math.max(0, Math.round(durationMs) - upstreamMs);
       try {
         this.usage.record({
           keyId: record.id,
@@ -706,14 +845,19 @@ class GatewayServer {
           endpoint: 'chat.completions',
           stream,
           durationMs,
+          upstreamMs,
+          compressionMs: null,
+          overheadMs,
           ...entry
         });
+        this._notifyUsageRecorded();
       } catch {
         // Usage history is best-effort; it must never break the user's call.
       }
     };
 
     let upstream;
+    directUpstreamStartedAt = this.now();
     try {
       upstream = await this.fetchImpl(upstreamUrl, {
         method: 'POST',
@@ -724,6 +868,7 @@ class GatewayServer {
     } catch (error) {
       clearTimeout(timer);
       res.removeListener('close', abortForClient);
+      noteDirectUpstreamEnd();
       const detail =
         error && error.name === 'AbortError'
           ? timedOut
@@ -748,6 +893,7 @@ class GatewayServer {
       } catch {
         text = '';
       }
+      noteDirectUpstreamEnd();
       const contentType = upstream.headers && upstream.headers.get ? upstream.headers.get('content-type') : '';
       const finalText = text || JSON.stringify(openAiErrorBody('上游返回了错误状态。', 'gateway_error', 'upstream_error'));
       const isJson = /json/i.test(contentType || '') || (() => {
@@ -788,6 +934,7 @@ class GatewayServer {
       } catch (error) {
         clearTimeout(timer);
         res.removeListener('close', abortForClient);
+        noteDirectUpstreamEnd();
         recordUsage({ ok: false, httpStatus: upstream.status, error: '读取上游响应失败。' });
         if (!res.writableEnded && !res.headersSent) {
           writeError(res, 502, 'TokenDeck 网关读取上游响应失败。', 'gateway_error', 'upstream_read_failed');
@@ -796,6 +943,7 @@ class GatewayServer {
       }
       clearTimeout(timer);
       res.removeListener('close', abortForClient);
+      noteDirectUpstreamEnd();
       let json = null;
       try {
         json = JSON.parse(text);
@@ -855,6 +1003,7 @@ class GatewayServer {
         if (tail) collectStreamUsage(streamState, tail);
       }
       if (!res.writableEnded) res.end();
+      noteDirectUpstreamEnd();
       recordUsage({
         ok: !abortedByClient,
         httpStatus: upstream.status,
@@ -865,6 +1014,7 @@ class GatewayServer {
       });
     } catch (error) {
       res.removeListener('close', abortForClient);
+      noteDirectUpstreamEnd();
       const detail = '流式转发中断。';
       recordUsage({ ok: false, httpStatus: upstream.status, error: detail });
       if (!res.writableEnded) res.destroy();
@@ -880,23 +1030,28 @@ class GatewayServer {
 
   _isCoolingCandidate(candidate) {
     const key = this._candidateCooldownKey(candidate);
-    const until = this._cooldowns.get(key);
-    if (!until) return false;
-    if (this.now() >= until) {
+    const entry = this._cooldowns.get(key);
+    if (!entry) return false;
+    if (this.now() >= entry.until) {
       this._cooldowns.delete(key);
       return false;
     }
     return true;
   }
 
-  _coolDownCandidate(candidate) {
-    this._cooldowns.set(
-      this._candidateCooldownKey(candidate),
-      this.now() + GATEWAY_FAILOVER_COOLDOWN_MS
-    );
+  _coolDownCandidate(
+    candidate,
+    reason = '候选暂时降级，稍后自动恢复。',
+    httpStatus = null
+  ) {
+    this._cooldowns.set(this._candidateCooldownKey(candidate), {
+      until: this.now() + GATEWAY_FAILOVER_COOLDOWN_MS,
+      reason: String(reason || '候选暂时降级，稍后自动恢复。').slice(0, 240),
+      httpStatus: Number.isInteger(httpStatus) ? httpStatus : null
+    });
     if (this._cooldowns.size > 128) {
-      for (const [key, until] of this._cooldowns) {
-        if (until <= this.now()) this._cooldowns.delete(key);
+      for (const [key, entry] of this._cooldowns) {
+        if (!entry || entry.until <= this.now()) this._cooldowns.delete(key);
       }
       while (this._cooldowns.size > 128) {
         this._cooldowns.delete(this._cooldowns.keys().next().value);
@@ -938,12 +1093,15 @@ class GatewayServer {
     let compressionChecked = false;
     let compressionResult = null;
     let attemptCompression = null;
+    let attemptCompressionMs = 0;
+    let attemptUpstreamStartedAt = null;
     const onClientClose = () => {
       if (!res.writableEnded) clientClosed = true;
     };
     res.on('close', onClientClose);
 
     const pushAttempt = (candidate, attemptStarted, fields) => {
+      const endedAt = this.now();
       const attempt = {
         keyId: candidate.keyId,
         keyLabel: candidate.keyLabel,
@@ -951,7 +1109,12 @@ class GatewayServer {
         model: candidate.model,
         ok: fields.ok === true,
         httpStatus: fields.httpStatus === undefined ? null : fields.httpStatus,
-        durationMs: Math.max(0, Math.round(this.now() - attemptStarted)),
+        durationMs: Math.max(0, Math.round(endedAt - attemptStarted)),
+        upstreamMs:
+          attemptUpstreamStartedAt === null
+            ? null
+            : Math.max(0, Math.round(endedAt - attemptUpstreamStartedAt)),
+        compressionMs: Math.max(0, Math.round(attemptCompressionMs)),
         error: fields.error || null,
         compressed: Boolean(attemptCompression),
         contextBeforeChars: attemptCompression ? attemptCompression.beforeChars : null,
@@ -965,6 +1128,17 @@ class GatewayServer {
       if (recorded) return;
       recorded = true;
       const endingKey = lastCandidate || ordered[0];
+      const endedAt = this.now();
+      const durationMs = Math.max(0, Math.round(endedAt - startedAt));
+      const upstreamMs = attempts.reduce(
+        (sum, attempt) => sum + (Number.isFinite(attempt.upstreamMs) ? attempt.upstreamMs : 0),
+        0
+      );
+      const compressionMs = attempts.reduce(
+        (sum, attempt) => sum + (Number.isFinite(attempt.compressionMs) ? attempt.compressionMs : 0),
+        0
+      );
+      const overheadMs = Math.max(0, durationMs - upstreamMs - compressionMs);
       try {
         this.usage.record({
           keyId: entry.keyId || (endingKey ? endingKey.keyId : null),
@@ -974,7 +1148,10 @@ class GatewayServer {
           routeName: route.name,
           endpoint: 'chat.completions',
           stream,
-          durationMs: Math.max(0, this.now() - startedAt),
+          durationMs,
+          upstreamMs,
+          compressionMs,
+          overheadMs,
           attempts: attempts.map((attempt) => ({ ...attempt })),
           ok: entry.ok === true,
           httpStatus: entry.httpStatus === undefined ? null : entry.httpStatus,
@@ -983,6 +1160,7 @@ class GatewayServer {
           completionTokens: entry.completionTokens === undefined ? null : entry.completionTokens,
           totalTokens: entry.totalTokens === undefined ? null : entry.totalTokens
         });
+        this._notifyUsageRecorded();
       } catch {
         // Usage history is best-effort; it must never break the user's call.
       }
@@ -995,8 +1173,11 @@ class GatewayServer {
         lastCandidate = candidate;
         const attemptStarted = this.now();
         attemptCompression = null;
+        attemptCompressionMs = 0;
+        attemptUpstreamStartedAt = null;
         if (index > 0 && compressOnFailover && !compressionChecked) {
           compressionChecked = true;
+          const compressionStartedAt = this.now();
           try {
             const result = compressMessagesForFailover(body.messages);
             if (result.compressed) {
@@ -1007,6 +1188,8 @@ class GatewayServer {
             // Compression is an optimization. A malformed edge-case request
             // must still be allowed to fail over with its original body.
             compressionResult = null;
+          } finally {
+            attemptCompressionMs = Math.max(0, Math.round(this.now() - compressionStartedAt));
           }
         }
         const attemptUsesCompression = Boolean(compressionResult && forwardedBody !== body);
@@ -1023,7 +1206,7 @@ class GatewayServer {
             error: message
           });
           lastFailure = { kind: 'key_unreadable', message };
-          this._coolDownCandidate(candidate);
+          this._coolDownCandidate(candidate, message);
           continue;
         }
 
@@ -1039,7 +1222,12 @@ class GatewayServer {
         const modelOutputLimit = this.modelCatalog
           ? this.modelCatalog.outputLimit(candidate.providerId, candidate.model)
           : null;
-        const adapted = adaptRequestBodyForProvider(forwardedBody, candidate.providerId, modelOutputLimit);
+        const routeBudget =
+          route.minOutputTokens === undefined
+            ? DEFAULT_ROUTE_MIN_OUTPUT_TOKENS
+            : route.minOutputTokens;
+        const budgetedBody = applyRouteMinOutputTokens(forwardedBody, routeBudget);
+        const adapted = adaptRequestBodyForProvider(budgetedBody, candidate.providerId, modelOutputLimit);
         const upstreamBody = JSON.stringify({ ...adapted, model: candidate.model });
         const controller = new AbortController();
         let timedOut = false;
@@ -1056,6 +1244,7 @@ class GatewayServer {
         res.on('close', abortForAttempt);
 
         let upstream;
+        attemptUpstreamStartedAt = this.now();
         try {
           upstream = await this.fetchImpl(upstreamUrl, {
             method: 'POST',
@@ -1091,7 +1280,7 @@ class GatewayServer {
             error: message
           });
           lastFailure = { kind: 'unreachable', message };
-          this._coolDownCandidate(candidate);
+          this._coolDownCandidate(candidate, message);
           continue;
         }
         clearTimeout(timer);
@@ -1167,7 +1356,7 @@ class GatewayServer {
             message: attemptMessage
           };
           if (isFailoverStatus(upstream.status)) {
-            this._coolDownCandidate(candidate);
+            this._coolDownCandidate(candidate, attemptMessage, upstream.status);
             if (index + 1 < ordered.length && !clientClosed) continue;
           }
           if (
@@ -1194,7 +1383,7 @@ class GatewayServer {
               error: message
             });
             lastFailure = { kind: 'unreachable', message };
-            this._coolDownCandidate(candidate);
+            this._coolDownCandidate(candidate, message);
             continue;
           }
           let json = null;
@@ -1213,9 +1402,22 @@ class GatewayServer {
                 error: message
               });
               lastFailure = { kind: 'payload', message };
-              this._coolDownCandidate(candidate);
+              this._coolDownCandidate(candidate, message, upstream.status);
               continue;
             }
+          }
+          const emptyReason = emptyCompletionReason(json);
+          if (emptyReason) {
+            const message = safeSnippet(emptyReason, secret);
+            pushAttempt(candidate, attemptStarted, {
+              ok: false,
+              httpStatus: upstream.status,
+              error: message
+            });
+            lastFailure = { kind: 'empty_response', status: upstream.status, message };
+            this._coolDownCandidate(candidate, message, upstream.status);
+            if (index + 1 < ordered.length && !clientClosed) continue;
+            break;
           }
           const usage =
             extractUsage(json) || {
@@ -1260,7 +1462,7 @@ class GatewayServer {
             error: message
           });
           lastFailure = { kind: 'stream_precommit', message };
-          this._coolDownCandidate(candidate);
+          this._coolDownCandidate(candidate, message, upstream.status);
           continue;
         }
         const tokens = {
@@ -1271,7 +1473,7 @@ class GatewayServer {
         if (relay.ok) {
           this._clearCandidateCooldown(candidate);
         } else if (!relay.abortedByClient) {
-          this._coolDownCandidate(candidate);
+          this._coolDownCandidate(candidate, relay.error || '上游流在提交正文后中断。', upstream.status);
         }
         pushAttempt(candidate, attemptStarted, {
           ok: relay.ok,
@@ -1303,7 +1505,8 @@ class GatewayServer {
       const failure = lastFailure;
       finish({
         ok: false,
-        httpStatus: failure.kind === 'http' ? failure.status : null,
+        httpStatus:
+          failure.kind === 'http' || failure.kind === 'empty_response' ? failure.status : null,
         error: failure.message
       });
       if (clientClosed || res.destroyed || res.writableEnded || res.headersSent) return;
@@ -1339,6 +1542,16 @@ class GatewayServer {
           `模型组合 “${route.name}” 的候选均返回错误：${failure.message}`,
           'gateway_error',
           'upstream_error'
+        );
+        return;
+      }
+      if (failure.kind === 'empty_response') {
+        writeError(
+          res,
+          502,
+          `模型组合 “${route.name}” 的候选均返回了空回答：${failure.message} 可在路由编辑里提高最低输出预算，或改用支持更充足输出的模型。`,
+          'gateway_error',
+          'empty_response'
         );
         return;
       }
@@ -1569,5 +1782,8 @@ module.exports = {
   inspectChatChunk,
   classifyStartError,
   openAiErrorBody,
-  adaptRequestBodyForProvider
+  adaptRequestBodyForProvider,
+  applyRouteMinOutputTokens,
+  contentHasVisibleAnswer,
+  emptyCompletionReason
 };

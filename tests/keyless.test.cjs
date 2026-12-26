@@ -186,7 +186,7 @@ test('a routed call can fail over from a no-login free entry to a keyed backup',
   assert.equal(seen[0].headers.Authorization, `Bearer ${HORDE_ANONYMOUS_KEY}`);
   assert.equal(seen[0].headers['Client-Agent'], 'TokenDeck:0.3:anonymous');
   assert.equal(seen[0].body.model, 'koboldcpp/Llama-3.2-3B-Instruct');
-  assert.equal(seen[0].body.max_tokens, 32);
+  assert.equal(seen[0].body.max_tokens, 512);
   assert.equal(seen[1].headers.Authorization, 'Bearer sk-backup-keyless-12345678');
   assert.equal(seen[1].body.model, 'backup-model');
   const recorded = usage.listCalls()[0];
